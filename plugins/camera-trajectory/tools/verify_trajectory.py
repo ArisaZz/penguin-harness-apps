@@ -20,6 +20,28 @@ def verify(path):
                 len(p)!=3 or len(q)!=4 or not all(math.isfinite(v) for v in (*p,*q)) or
                 not math.isclose(sum(v*v for v in q),1,abs_tol=1e-4)):
             raise ValueError(f"Invalid pose at frame {i}")
+    world = data.get("world")
+    if world is not None:
+        if (world["coordinate_system"] != "blender_z_up_camera_to_world_quaternion_wxyz"
+                or world["unit"] != "m"):
+            raise ValueError("Unexpected world coordinate system")
+        arrays = [world[key] for key in ("camera_positions", "camera_quaternions", "subject_positions")]
+        if any(value is not None for value in arrays):
+            anchor = world["frame0_anchor"]["frame"]
+            if not isinstance(anchor, int) or not 0 <= anchor < len(frames):
+                raise ValueError("Invalid world anchor frame")
+            for vectors, dimensions in zip(arrays, (3, 4, 3)):
+                if vectors is None or len(vectors) != len(frames) or any(
+                    len(v) != dimensions or not all(math.isfinite(x) for x in v)
+                    or dimensions == 4 and not math.isclose(sum(x*x for x in v), 1, abs_tol=1e-4)
+                    for v in vectors
+                ):
+                    raise ValueError("Invalid world path")
+            if math.hypot(*arrays[2][anchor]) > 1e-5:
+                raise ValueError("World anchor is not at the origin")
+        scale = world["scale_s"]
+        if scale is not None and (not math.isfinite(scale) or scale <= 0 or arrays[0] is None):
+            raise ValueError("Invalid world scale")
     d = data["diagnostics"]
     summary = {**d, "frames":len(frames), "fps":fps,"intrinsics":data["intrinsics"],
                "duration_s":len(frames)/fps}

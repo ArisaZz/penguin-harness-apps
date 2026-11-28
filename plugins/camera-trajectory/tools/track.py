@@ -24,6 +24,7 @@ from pose_crop import REFERENCE_HEIGHT
 from silhouette import silhouette_anchor
 from subject_pose import SubjectPose
 from temporal import stabilize
+from world_track import WorldTrack
 import progress
 
 cv2.setNumThreads(1)
@@ -183,7 +184,7 @@ def relative_pose(a,b,k,iterations=55):
     return None,None
 
 
-def movie_input(images, intrinsics, subject_height):
+def movie_input(images, intrinsics, subject_height, world):
     # Sample just the opening of a clip and replay the same buffered frames.
     source=iter(images)
     opening=list(islice(source,7))
@@ -192,8 +193,8 @@ def movie_input(images, intrinsics, subject_height):
     cpu,wall=(process_time_ns()-started[0])/1e6,(perf_counter_ns()-started[1])/1e6
     k = dict(intrinsics)
     lens = k.pop("_lens",None)
-    result=track(chain(opening,source),k,
-                 "views-review" if use_proxy else "movie-generic",subject_height)
+    result=_track(chain(opening,source),k,
+                  "views-review" if use_proxy else "movie-generic",subject_height,world)
     d=result["diagnostics"]
     d.update(variant="movie",movie_backend="proxy-geometry" if use_proxy else "general-video",
              movie_probe_cpu_ms=cpu)
@@ -209,12 +210,26 @@ def movie_input(images, intrinsics, subject_height):
 
 
 def track(images, intrinsics, variant=DEFAULT_IMAGE_VARIANT, subject_height=None):
+    world = WorldTrack(follow)
+    result = _track(images, intrinsics, variant, subject_height, world)
+    cpu, wall = process_time_ns(), perf_counter_ns()
+    world.fit(result, quaternion)
+    count = len(result["frames"])
+    result["diagnostics"]["world_fit_cpu_ms"] = (process_time_ns()-cpu)/1e6/count
+    result["diagnostics"]["latency_ms"] += result["diagnostics"]["world_fit_cpu_ms"]
+    result["diagnostics"]["wall_latency_ms"] += (perf_counter_ns()-wall)/1e6/count
+    return result
+
+
+def _track(images, intrinsics, variant, subject_height, world):
     if variant=="movie":
-        return movie_input(images,intrinsics,subject_height)
+        return movie_input(images,intrinsics,subject_height,world)
     if subject_height is None:
         subject_height = REFERENCE_HEIGHT if variant in VIEW_VARIANTS else 1.74
     if variant in PRECISION_VARIANTS:
-        return precise_track(images,intrinsics,variant,subject_height,track,quaternion,matrix,
+        def baseline(source, k, name, height):
+            return _track(source,k,name,height,world)
+        return precise_track(images,intrinsics,variant,subject_height,baseline,quaternion,matrix,
                              background_mask,foreground_box)
     use_ground = variant != "baseline"
     use_silhouette = variant not in ("baseline","ground")
@@ -307,6 +322,7 @@ def track(images, intrinsics, variant=DEFAULT_IMAGE_VARIANT, subject_height=None
                 drift = cv2.Rodrigues(fixed @ orientation.T)[0].ravel()
                 orientation = rotate(np.clip(drift,-.35,.35)*.55) @ orientation
         points = features(gray,mask,128 if movie else 185)
+        world.push(index,gray,mask,points,k,shot)
         if movie:
             body_points = foreground_features(gray,movie.box)
         previous_gray,previous_box = gray,box

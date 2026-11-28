@@ -17,7 +17,7 @@
 - 点击「反求轨迹」可离线直跑。
 - 点击「交给 Agent 运行」会调用项目默认模型。工作台显示 Agent 回复和工具进度，跟踪和导出在宿主本机执行。模型接收任务指令和文件路径。
 
-任务完成后可播放视频或拖动序列帧进度条、点击曲线选时，检查俯视轨迹、背景残差和主体覆盖，再下载轨迹 JSON、Blender 脚本和已生成的 `.blend`。执行脚本时将 `trajectory.json` 放在 `build_camera_in_blender.py` 旁边。[Agent 指令模板](skills/camera-trajectory/SKILL.md)
+任务完成后可播放视频或拖动序列帧进度条、点击曲线选时，对照世界系和骨盆系，查看背景残差与主体覆盖，再下载轨迹 JSON、Blender 脚本和已生成的 `.blend`。执行脚本时将 `trajectory.json` 放在 `build_camera_in_blender.py` 旁边。[Agent 指令模板](skills/camera-trajectory/SKILL.md)
 
 工作台底部默认显示统一分数曲线，聚焦或悬停可查看假设、指标和提交。[原始轮次数据](docs/evolution.json)
 
@@ -29,14 +29,16 @@
 
 ### 查看 3D 轨迹
 
-默认打开「3D 视图」，地面网格以米为单位。金色胶囊标出骨盆原点，箭头沿人物前方 −Y。蓝绿色折线和小点表示各帧，金色高亮球与视锥表示当前帧。视锥使用 Blender 相机的四元数，朝向显示为骨盆坐标系内的 X/Y/Z 单位向量。「光轴偏离骨盆」越接近 0°，镜头越朝向骨盆。
+工作台默认打开「3D 视图」的世界系。青线和小点是根据静态背景估计的机位，橙色虚线是人物骨盆路径。切到「骨盆系」后，骨盆固定在原点，人物运动也会表现为相机相对运动。视锥使用相应坐标系的四元数。世界系底部曲线显示机位相对首帧的位移和仰角，骨盆系显示距离骨盆的距离和仰角。
 
-左键拖动旋转，滚轮缩放，右键或中键拖动平移。双击画布或点「复位视角」可重新取景。视频或序列进度改变时，3D 高亮和距离／仰角曲线同步。点 3D 轨迹的小点可跳到对应帧。「俯视图」可切换回原 2D 视图。
+左键拖动旋转，滚轮缩放，右键或中键拖动平移。双击复位，点轨迹小点或诊断中的跳变帧可同步选时。「俯视图」用同一坐标系展示。诊断面板显示背景特征、遮罩、残差、单向速度和同采样率的高频对照。世界系不可解时显示低可信，骨盆系仍可查看和导出。
 
-| 《La La Land》栈桥，5.81 m → 3.47 m | 快速环绕，约 161° |
-|---|---|
-| ![栈桥推近后的相机视锥和距离](docs/trajectory-3d-lalaland-near.png) | ![快速环绕末段的相机视锥](docs/trajectory-3d-orbit-end.png) |
-| [对照推近前](docs/trajectory-3d-lalaland-far.png) | [对照环绕前](docs/trajectory-3d-orbit-start.png) |
+| 片段／对照帧（从 0 编号） | 世界系与骨盆系机位幅度 | 同一帧截图 |
+|---|---:|---|
+| `02_rocky_dock` · 100 | 世界不可解／12.61 m，比值不可计算 | [世界](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-rocky-world.png) · [骨盆](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-rocky-pelvis.png) |
+| `04_lalaland_pier` · 153 | 2.29／7.46 m（30.7%） | [世界](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-pier-world.png) · [骨盆](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-pier-pelvis.png) |
+
+Rocky 码头第 1–85 帧缺少连续的地面平移约束。背景并非静止，但无法从该片确定平移幅度。La La Land 栈桥人物与镜头接近约 2.33 m，背景模型估计机位沿初始光轴后移约 2.25 m，横向摆幅约 0.21 m。两件固定背景物在前 100 帧的图像尺度均减小。[背景证据、残差和跳变逐帧记录](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-track-results.md)
 
 ### 命令行
 
@@ -50,7 +52,7 @@ blender -b --python-exit-code 1 -P tools/blender_export.py -- \
   --trajectory /path/trajectory.json --blend /path/camera.blend
 ```
 
-视频输入使用 `--video /path/shot.mp4`，可与 `--intrinsics` 同用。内参包括像素尺寸、`fx/fy/cx/cy` 和 `fps`。逐帧输出米制平移和 `wxyz` 单位四元数，使用 Blender Z 向上、相机局部 -Z 朝前、人物根节点为原点的坐标约定。
+视频输入使用 `--video /path/shot.mp4`，可与 `--intrinsics` 同用。内参包括像素尺寸、`fx/fy/cx/cy` 和 `fps`。逐帧输出米制平移和 `wxyz` 单位四元数，使用 Blender Z 向上、相机局部 -Z 朝前、人物根节点为原点的坐标约定。 新增 `world` 段包含米制机位、四元数和人物轨迹，以首帧可靠骨盆为原点、其水平前向为 −Y。世界系证据不足时路径字段为 `null`。现有 `frames` 和 `.blend` 都使用骨盆系。
 
 标定输入默认使用 `views-review`，结合人体地标与背景的完整旋转估计朝向，以动态头胸目标作弱约束。地面几何和足部接触提供米制尺度证据。无内参视频默认使用 `movie`。地标模型在程序化人形上训练。标定帧的默认身高为 1.65 m，可用 `--subject-height` 覆盖。
 

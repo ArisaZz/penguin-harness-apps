@@ -1,6 +1,7 @@
 import { button, field, hint, node, t } from "./desk-kit.js";
 import { evolutionPanel } from "./evolution.js";
 import { trajectoryView } from "./trajectory-view.js";
+import { worldDiagnostics, worldPreview } from "./world-view.js";
 
 const title = t("Camera Trajectory", "相机轨迹反求");
 document.title = title;
@@ -89,6 +90,9 @@ const errors = {
 let jobs = [];
 let selected = null;
 let trajectory = null;
+let worldData = null;
+let worldMode = true;
+let pelvisData = null;
 let displayed = null;
 let loaded = null;
 let requestVersion = 0;
@@ -265,6 +269,52 @@ const quality = node("p", { className: "hint" });
 const actions = node("div", { className: "camera-actions" });
 const perspective = trajectoryView(seekFrame);
 const plan = node("canvas", { className: "camera-plot", hidden: true });
+const emptyWorld = { frames: [], isWorld: true };
+const coordinateHelp = node("p", { className: "hint camera-coordinate-help" });
+const selectWorld = button(t("World", "世界系"), () => showCoordinates(true));
+const selectPelvis = button(t("Pelvis", "骨盆系"), () =>
+  showCoordinates(false),
+);
+const worldPathKey = node(
+  "div",
+  { className: "camera-plot-key camera-world-path-key" },
+  node("span", {}, t("Camera path", "机位路径")),
+  node("span", {}, t("Subject path (dashed)", "人物路径（虚线）")),
+);
+const angleKey = node("span");
+const distanceKey = node("span");
+const worldCheck = worldDiagnostics(seekFrame);
+const worldLegend = node(
+  "li",
+  {},
+  t(
+    "┄ Orange dashed line · Subject’s pelvis path",
+    "┄ 橙色虚线 · 人物骨盆路径",
+  ),
+);
+function showCoordinates(world) {
+  worldMode = world;
+  selectWorld.setAttribute("aria-pressed", String(world));
+  selectPelvis.setAttribute("aria-pressed", String(!world));
+  worldLegend.hidden = !world;
+  worldPathKey.hidden = !world;
+  coordinateHelp.textContent = world
+    ? t(
+        "World: camera and subject move against the background.",
+        "世界系 · 以背景为参考，同时显示机位与人物运动。",
+      )
+    : t(
+        "Pelvis: the subject stays at the origin. Subject motion can appear as camera motion.",
+        "骨盆系 · 人物固定在原点，人物运动也会表现为相机相对运动。",
+      );
+  angleKey.textContent = world
+    ? t("Camera elevation angle from start", "机位相对首帧的仰角")
+    : t("Elevation relative to the pelvis", "相对骨盆仰角");
+  distanceKey.textContent = world
+    ? t("Camera displacement from start", "机位距首帧位移")
+    : t("Distance to the pelvis", "相对骨盆距离");
+  draw();
+}
 const show3d = button(t("3D view", "3D 视图"), () => showView(true));
 const showTop = button(t("Top view", "俯视图"), () => showView(false));
 const legend = node(
@@ -282,7 +332,7 @@ const legend = node(
     node(
       "li",
       {},
-      t("● Orange marker · Subject’s pelvis origin", "● 橙点 · 人物根节点"),
+      t("● Orange marker · Subject’s pelvis", "● 橙点 · 人物骨盆"),
     ),
     node(
       "li",
@@ -292,6 +342,7 @@ const legend = node(
         "━ 青色线 · 相机路径，点击圆点可跳帧。",
       ),
     ),
+    worldLegend,
   ),
 );
 show3d.setAttribute("aria-pressed", "true");
@@ -516,17 +567,30 @@ document.body.append(
         { className: "camera-right" },
         card(
           t("Camera path", "相机轨迹"),
-          node("div", { className: "camera-view-switch" }, show3d, showTop),
+          node(
+            "div",
+            { className: "camera-view-switch" },
+            node(
+              "div",
+              { role: "group", "aria-label": t("Coordinate system", "坐标系") },
+              selectWorld,
+              selectPelvis,
+            ),
+            node(
+              "div",
+              { role: "group", "aria-label": t("Projection", "投影方式") },
+              show3d,
+              showTop,
+            ),
+          ),
+          coordinateHelp,
           legend,
           perspective.element,
           plan,
+          worldPathKey,
           curves,
-          node(
-            "div",
-            { className: "camera-plot-key" },
-            node("span", {}, t("Elevation", "仰角")),
-            node("span", {}, t("Distance", "距离")),
-          ),
+          node("div", { className: "camera-plot-key" }, angleKey, distanceKey),
+          worldCheck.element,
         ),
         card(t("Checks and export", "自检与导出"), metrics, quality, actions),
       ),
@@ -1193,6 +1257,9 @@ function render() {
     sequencePlayback = undefined;
     displayed = job?.id ?? null;
     trajectory = null;
+    worldData = null;
+    pelvisData = null;
+    worldCheck.update(null);
     loaded = null;
     requestVersion += 1;
     const png = job?.container === "png";
@@ -1233,7 +1300,14 @@ function render() {
       .then((result) => {
         if (version !== requestVersion) return;
         trajectory = result;
-        draw();
+        pelvisData = {
+          frames: result.frames,
+          jumps: result.world?.diagnostics?.root_jumps ?? [],
+        };
+        worldData = worldPreview(result);
+        worldCheck.update(result);
+        selectWorld.disabled = !result.world;
+        showCoordinates(Boolean(result.world));
       })
       .catch(() => {
         if (version === requestVersion) loaded = null;
@@ -1346,7 +1420,7 @@ function plot(element, data, build) {
       h,
       dpr,
       data,
-      geometry: data ? build(base, w, h, data.frames) : null,
+      geometry: data?.frames.length ? build(base, w, h, data) : null,
     };
     plotCache.set(element, cached);
   }
@@ -1354,32 +1428,47 @@ function plot(element, data, build) {
   return { ...surface, geometry: cached.geometry };
 }
 
-function drawPlan(ctx, w, h, frames) {
+function drawPlan(ctx, w, h, { frames, isWorld }) {
   const span = Math.max(
     1,
-    ...frames.map(({ position: [x, y] }) => Math.hypot(x, y)),
+    ...frames.flatMap(({ position, subjectPosition }) =>
+      (subjectPosition ? [position, subjectPosition] : [position]).map(
+        ([x, y]) => Math.hypot(x, y),
+      ),
+    ),
   );
   const factor = (0.44 * Math.min(w, h)) / span;
-  const points = frames.map(({ position: [x, y] }) => [
-    w * 0.5 + factor * x,
-    h * 0.52 - factor * y,
-  ]);
+  const project = ([x, y]) => [w * 0.5 + factor * x, h * 0.52 - factor * y];
+  const points = frames.map((f) => project(f.position));
+  const people = isWorld ? frames.map((f) => project(f.subjectPosition)) : null;
   const gaps = frames.map((f, i) => i > 0 && f.shot !== frames[i - 1].shot);
   line(ctx, points, gaps, "#65d5c0", 2.1);
+  if (people) {
+    ctx.setLineDash([4, 3]);
+    line(ctx, people, gaps, "#efb776", 2.1);
+    ctx.setLineDash([]);
+  }
   dot(ctx, w * 0.5, h * 0.52, "#efb776", 4);
   ctx.fillStyle = "#a6bac6";
   ctx.font = "12px system-ui";
-  ctx.fillText(t("Pelvis", "骨盆"), w * 0.5 + 9, h * 0.52 + 5);
+  ctx.fillText(
+    isWorld ? t("World origin", "世界原点") : t("Pelvis", "骨盆"),
+    w * 0.5 + 9,
+    h * 0.52 + 5,
+  );
   ctx.fillText(span.toFixed(1) + " m", 10, h - 11);
-  return points;
+  return { points, people };
 }
 
-function drawCurves(ctx, w, h, frames) {
-  const elevations = frames.map(
-    ({ position: [x, y, z] }) =>
-      (Math.atan2(z, Math.hypot(x, y)) * 180) / Math.PI,
+function drawCurves(ctx, w, h, { frames, isWorld, jumps }) {
+  const origin = isWorld ? frames[0].position : [0, 0, 0];
+  const positions = frames.map(({ position }) =>
+    position.map((value, i) => value - origin[i]),
   );
-  const distances = frames.map(({ position }) => Math.hypot(...position));
+  const elevations = positions.map(
+    ([x, y, z]) => (Math.atan2(z, Math.hypot(x, y)) * 180) / Math.PI,
+  );
+  const distances = positions.map((position) => Math.hypot(...position));
   const gaps = frames.map((f, i) => i > 0 && f.shot !== frames[i - 1].shot);
   for (const [data, color, dash] of [
     [elevations, "#87e7d9", []],
@@ -1400,6 +1489,20 @@ function drawCurves(ctx, w, h, frames) {
     );
   }
   ctx.setLineDash([]);
+  for (const { frame } of jumps) {
+    const x = 8 + ((w - 16) * frame) / (frames.length - 1);
+    line(
+      ctx,
+      [
+        [x, 0],
+        [x, h - 12],
+      ],
+      null,
+      "#f5ad6d",
+      1.4,
+    );
+    dot(ctx, x, 5, "#f5ad6d", 3);
+  }
   return { elevations, distances };
 }
 
@@ -1415,8 +1518,11 @@ function seekFrame(index) {
 }
 
 function draw(videoTime) {
-  const top = plan.hidden ? null : plot(plan, trajectory, drawPlan);
-  const side = plot(curves, trajectory, drawCurves);
+  const view = worldMode
+    ? (worldData ?? (trajectory ? emptyWorld : null))
+    : pelvisData;
+  const top = plan.hidden ? null : plot(plan, view, drawPlan);
+  const side = plot(curves, view, drawCurves);
   const fs = trajectory?.frames ?? [];
   const png = !sequenceSeek.hidden;
   const time = png
@@ -1437,7 +1543,7 @@ function draw(videoTime) {
   const index = fs.length
     ? Math.min(fs.length - 1, Math.round(time * trajectory.fps))
     : 0;
-  perspective.setFrame(trajectory, index);
+  perspective.setFrame(view, index, fs.length);
   if (displayed) {
     const format = (sec) =>
       Number.isFinite(sec) ? sec.toFixed(1) + " s" : "—";
@@ -1445,9 +1551,11 @@ function draw(videoTime) {
   }
   if (top?.geometry) {
     const ctx = top.context;
-    const [cx, cy] = top.geometry[index];
+    const { points, people } = top.geometry;
+    const [cx, cy] = points[index];
+    if (people) dot(ctx, ...people[index], "#ffd09f", 4.5);
     dot(ctx, cx, cy, "#eefafa", 4.5);
-    const [qw, qx, qy, qz] = fs[index].quaternion;
+    const [qw, qx, qy, qz] = view.frames[index].quaternion;
     line(
       ctx,
       [
@@ -1458,6 +1566,21 @@ function draw(videoTime) {
       "#eefafa",
       1.8,
     );
+  }
+  if (worldMode && trajectory && !worldData) {
+    for (const surface of [top, side]) {
+      if (!surface) continue;
+      surface.context.fillStyle = "#cddde5";
+      surface.context.font = "12px system-ui";
+      surface.context.fillText(
+        t(
+          "World motion unavailable · switch to Pelvis to compare",
+          "本段世界路径不可解 · 可切换到骨盆系查看对照",
+        ),
+        10,
+        23,
+      );
+    }
   }
   if (side?.geometry) {
     const {
@@ -1511,6 +1634,7 @@ if (typeof player.requestVideoFrameCallback === "function") {
       draw();
     });
 }
+showCoordinates(true);
 curves.addEventListener("pointerdown", (event) => {
   if (!trajectory) return;
   const t = Math.min(

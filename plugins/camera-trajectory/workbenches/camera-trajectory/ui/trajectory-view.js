@@ -19,10 +19,13 @@ function rotate([w, x, y, z], [a, b, c]) {
   ];
 }
 
-export function fitTrajectory(frames, width, height) {
-  const low = [0, -0.9, 0];
+export function fitTrajectory(frames, width, height, ground = 0) {
+  const low = [0, -0.9, ground];
   const high = [0, 0, 0.9];
-  for (const { position } of frames)
+  const points = frames.flatMap(({ position, subjectPosition }) =>
+    subjectPosition ? [position, subjectPosition] : [position],
+  );
+  for (const position of points)
     for (let i = 0; i < 3; i++) {
       low[i] = Math.min(low[i], position[i]);
       high[i] = Math.max(high[i], position[i]);
@@ -35,7 +38,7 @@ export function fitTrajectory(frames, width, height) {
       radius,
       Math.hypot(...target.map((v, i) => v - point[i])),
     );
-  for (const { position } of frames)
+  for (const position of points)
     radius = Math.max(
       radius,
       Math.hypot(
@@ -99,7 +102,8 @@ function label(ctx, text, point, color, x = 6, y = -5) {
   ctx.fillText(text, point[0] + x, point[1] + y);
 }
 
-function grid(ctx, project, view, frames, width, height) {
+function grid(ctx, project, view, frames, width, height, data) {
+  const ground = data?.ground ?? 0;
   const extent = Math.max(
     2,
     view.radius,
@@ -112,12 +116,12 @@ function grid(ctx, project, view, frames, width, height) {
   for (let i = -reach; i <= reach; i += unit) {
     for (const ends of [
       [
-        [i, -reach, 0],
-        [i, reach, 0],
+        [i, -reach, ground],
+        [i, reach, ground],
       ],
       [
-        [-reach, i, 0],
-        [reach, i, 0],
+        [-reach, i, ground],
+        [reach, i, ground],
       ],
     ]) {
       const a = project(ends[0]);
@@ -141,7 +145,9 @@ function grid(ctx, project, view, frames, width, height) {
     ctx.textAlign = "center";
     ctx.fillStyle = "#bdd0d9";
     ctx.fillText(
-      t("Track a clip to see its path", "反求片段后显示轨迹"),
+      data?.isWorld
+        ? t("World motion is unavailable", "本段世界路径不可解")
+        : t("Track a clip to see its path", "反求片段后显示轨迹"),
       width / 2,
       28,
     );
@@ -207,15 +213,26 @@ function pelvisMarker(ctx, project, origin) {
   }
 }
 
-function pathSamples(frames) {
+function pathSamples(frames, subject = false) {
   let run = 0;
   return frames.map((frame, i) => {
     if (i > 0 && frame.shot !== frames[i - 1].shot) run++;
-    return { position: frame.position, i, run };
+    return {
+      position: subject ? frame.subjectPosition : frame.position,
+      i,
+      run,
+    };
   });
 }
 
-function drawPath(ctx, project, view, samples) {
+function drawPath(
+  ctx,
+  project,
+  view,
+  samples,
+  isSubject = false,
+  isWorld = false,
+) {
   const bins = Array.from({ length: depthBins }, () => ({
     lines: [],
     points: [],
@@ -231,7 +248,7 @@ function drawPath(ctx, project, view, samples) {
     ];
   const projected = samples.map((sample) => project(sample.position));
   const pelvis = project(root);
-  const pelvisLayer = pelvis ? bin(pelvis[2]) : null;
+  const pelvisLayer = pelvis && !isWorld ? bin(pelvis[2]) : null;
   for (let i = 0; i < samples.length; i++) {
     const point = projected[i];
     if (!point) continue;
@@ -245,22 +262,25 @@ function drawPath(ctx, project, view, samples) {
     const layer = bins[j];
     ctx.beginPath();
     for (const [a, b] of layer.lines) segment(ctx, a, b);
-    ctx.strokeStyle = "#68d6c1";
+    ctx.strokeStyle = isSubject ? "#f2ad70" : "#68d6c1";
+    ctx.setLineDash(isSubject ? [4, 3] : []);
     ctx.globalAlpha = 1 - j / (depthBins * 2.8);
     ctx.lineWidth = 1.8;
     ctx.stroke();
+    ctx.setLineDash([]);
     ctx.beginPath();
     for (const [x, y] of layer.points) {
       ctx.moveTo(x + 1.6, y);
       ctx.arc(x, y, 1.6, 0, Math.PI * 2);
     }
-    ctx.fillStyle = "#a6eddf";
+    ctx.fillStyle = isSubject ? "#ffd09f" : "#a6eddf";
     ctx.fill();
     ctx.globalAlpha = 1;
     if (layer === pelvisLayer) pelvisMarker(ctx, project, pelvis);
   }
   const first = projected[0];
   const last = projected.at(-1);
+  if (isSubject) return projected;
   if (first && last && Math.hypot(first[0] - last[0], first[1] - last[1]) < 17)
     label(ctx, t("Start / End", "起点／终点"), first, "#a6eddf");
   else {
@@ -273,8 +293,15 @@ function drawPath(ctx, project, view, samples) {
 function cameraMarker(ctx, project, frame, radius) {
   const center = project(frame.position);
   if (!center) return;
-  const pelvis = project(root);
+  const pelvis = project(frame.subjectPosition ?? root);
   if (pelvis) {
+    if (frame.subjectPosition) {
+      ctx.beginPath();
+      ctx.arc(pelvis[0], pelvis[1], 5, 0, 2 * Math.PI);
+      ctx.fillStyle = "#f2ad70";
+      ctx.fill();
+      label(ctx, t("Subject", "人物"), pelvis, "#ffd09f");
+    }
     ctx.beginPath();
     segment(ctx, center, pelvis);
     ctx.setLineDash([4, 5]);
@@ -394,8 +421,11 @@ export function trajectoryView(seek) {
   let samples = [],
     preview = [],
     projected = [];
+  let people = [],
+    peoplePreview = [];
   let size = [];
   let index = 0;
+  let total = 0;
   let pending = 0;
   let zoomEnd = 0;
   let staticDirty = true;
@@ -417,13 +447,22 @@ export function trajectoryView(seek) {
     invalidate();
   }
 
-  function setFrame(trajectory, frame) {
+  function setFrame(
+    trajectory,
+    frame,
+    frameCount = trajectory?.frames.length ?? 0,
+  ) {
     if (data !== trajectory) {
       data = trajectory;
       samples = pathSamples(data?.frames ?? []);
       const stride = Math.max(1, Math.ceil(samples.length / previewLimit));
       preview = samples.filter(
         (sample) => sample.i % stride === 0 || sample.i === samples.length - 1,
+      );
+      people =
+        data?.isWorld && samples.length ? pathSamples(data.frames, true) : [];
+      peoplePreview = people.filter(
+        (sample) => sample.i % stride === 0 || sample.i === people.length - 1,
       );
       home = view = null;
       gesture = null;
@@ -433,6 +472,7 @@ export function trajectoryView(seek) {
       staticDirty = true;
     }
     index = frame;
+    total = frameCount;
     if (!element.hidden) schedule();
   }
 
@@ -444,7 +484,7 @@ export function trajectoryView(seek) {
     if (!width || !height) return;
     if (!home || width !== size[0] || height !== size[1] || dpr !== size[2]) {
       const previous = home;
-      home = fitTrajectory(data?.frames ?? [], width, height);
+      home = fitTrajectory(data?.frames ?? [], width, height, data?.ground);
       view =
         view && previous
           ? {
@@ -463,25 +503,41 @@ export function trajectoryView(seek) {
       background.fillStyle = "#101a20";
       background.fillRect(0, 0, width, height);
       const active = gesture?.dragged || zoomEnd ? preview : samples;
-      grid(background, projection.project, view, active, width, height);
+      grid(background, projection.project, view, active, width, height, data);
       axes(background, projection.project, view);
-      projected = drawPath(background, projection.project, view, active);
+      if (people.length)
+        drawPath(
+          background,
+          projection.project,
+          view,
+          active === preview ? peoplePreview : people,
+          true,
+          true,
+        );
+      projected = drawPath(
+        background,
+        projection.project,
+        view,
+        active,
+        false,
+        data?.isWorld,
+      );
       staticDirty = false;
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.drawImage(scene, 0, 0, width, height);
     const frame = data?.frames[index];
     if (frame) cameraMarker(ctx, projection.project, frame, view.radius);
-    if (shownFrame !== frame || !frameText.textContent) {
-      shownFrame = frame;
-      frameText.dataset.frame = frame ? String(index) : "";
-      frameText.textContent = frame
-        ? t(
-            `Frame ${index + 1} / ${samples.length}`,
-            `第 ${index + 1} / ${samples.length} 帧`,
-          )
+    if (shownFrame !== index || !frameText.textContent) {
+      shownFrame = index;
+      frameText.dataset.frame = total ? String(index) : "";
+      frameText.textContent = total
+        ? t(`Frame ${index + 1} / ${total}`, `第 ${index + 1} / ${total} 帧`)
         : t("Current frame", "当前帧");
-      const range = frame && Math.hypot(...frame.position);
+      const delta = frame?.position.map(
+        (value, i) => value - (frame.subjectPosition ?? root)[i],
+      );
+      const range = delta && Math.hypot(...delta);
       const forward = frame && rotate(frame.quaternion, [0, 0, -1]);
       distance.textContent = frame ? range.toFixed(2) + " m" : "—";
       direction.textContent = forward
@@ -492,8 +548,7 @@ export function trajectoryView(seek) {
       alignment.textContent =
         range > 0
           ? (
-              Math.acos(clamp(-dot(forward, frame.position) / range, -1, 1)) *
-              degrees
+              Math.acos(clamp(-dot(forward, delta) / range, -1, 1)) * degrees
             ).toFixed(1) + "°"
           : "—";
     }

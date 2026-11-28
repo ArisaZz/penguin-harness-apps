@@ -538,3 +538,54 @@
   background: var(--wb-canvas);
   border-radius: var(--wb-radius);
 }
+
+.camera-view-switch > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.camera-coordinate-help {
+  margin-block: 0.35rem 0.7rem;
+}
+
+.camera-world-check {
+  border-block-start: 1px solid var(--wb-border);
+  margin-block-start: 1rem;
+  padding-block-start: 0.7rem;
+}
+
+.camera-world-check p,
+.camera-world-check ul {
+  margin-block: 0.35rem;
+}
+
+.camera-world-check dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.35rem;
+  font-size: 0.84rem;
+}
+
+.camera-world-check dd {
+  margin: 0;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.camera-world-check strong[data-confidence="low"] {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.camera-jumps {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  font-size: 0.82rem;
+}
+
+.camera-world-path-key[hidden] {
+  display: none;
+}
