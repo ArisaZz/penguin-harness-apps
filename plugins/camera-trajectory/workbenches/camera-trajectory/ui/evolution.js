@@ -1,12 +1,6 @@
 import { node, t } from "./desk-kit.js";
 
 const fixed = (value, digits = 2) => value.toFixed(digits);
-const phases = {
-  m4: t("M4 · Synthetic", "M4 · 合成五轮"),
-  precision: t("Precision", "精度攻坚"),
-  generalization: t("Generalization", "泛化攻坚"),
-  frozen: t("Frozen acceptance", "冻结验收"),
-};
 const methods = {
   地面单应: "Floor homography",
   轮廓尺度: "Silhouette scale",
@@ -48,111 +42,104 @@ const statusOf = (row) =>
       ? "rejected"
       : "kept";
 
+const symbols = ["A", "W", "R", "E"];
+
 function describe(row) {
-  return [
-    method(row),
-    row.hypothesis,
-    row.reason,
-    t("Why it rose or fell · ", "本轮为什么涨／跌 · ") + row.change,
-    row.relative_score == null
-      ? null
-      : t("Within-fold index ", "同折相对提升 ") +
-        fixed(row.relative_score, 2) +
-        "×",
-    "ATE " +
-      fixed(row.ATE) +
-      " cm · RotErr " +
-      fixed(row.RotErr) +
-      "° · RPE " +
-      fixed(row.RPE),
-    fixed(row.latency) + " ms · Score " + fixed(row.candidate_score, 3),
-    row.split + " · " + row.commit,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const detail = [
+    row.method ? method(row) : row.label,
+    t("Capability score ", "综合能力分 ") + fixed(row.total) + "/100",
+    symbols.map((key) => key + " " + fixed(row.capability[key], 3)).join(" · "),
+    row.retreat_reason &&
+      t("Trial finding · ", "退步／淘汰原因 · ") + row.retreat_reason,
+  ];
+  if (row.kind === "round")
+    detail.push(
+      row.hypothesis,
+      row.change,
+      "ATE " +
+        fixed(row.ATE) +
+        " cm · RotErr " +
+        fixed(row.RotErr) +
+        "° · RPE " +
+        fixed(row.RPE),
+      fixed(row.latency) + " ms · Score " + fixed(row.candidate_score, 3),
+      row.split + " · " + row.commit,
+    );
+  if (row.kind === "world")
+    detail.push(
+      "W 0 → " +
+        fixed(row.measured.W, 1) +
+        " · +" +
+        fixed(row.improvement_total, 1),
+      t(
+        "Synthetic verification, confidence grading and film comparison",
+        "合成验证、可信度分级与真片对照",
+      ),
+      row.commit,
+    );
+  if (row.kind === "robustness")
+    detail.push(
+      t("Gray subject recall", "灰白检出") +
+        " " +
+        (row.gray.total - row.gray.missed) +
+        "/" +
+        row.gray.total,
+      t("False positives under full occlusion", "完全遮挡误报") +
+        " " +
+        row.occlusion.false_visible +
+        "/" +
+        row.occlusion.total,
+      t("Low-texture passes", "低纹理可解") +
+        " " +
+        row.low_texture_passed +
+        "/" +
+        row.low_texture.clips.length,
+    );
+  return detail.filter(Boolean).join("\n");
 }
 
-function scoreChart(rows, detail) {
-  const width = Math.max(910, rows.length * 40 + 82);
-  const height = 355;
-  const left = 53;
-  const top = 69;
-  const bottom = 230;
-  const right = width - 55;
-  const step = (right - left) / rows.length;
-  const x = (i) => left + (i + 0.5) * step;
-  const values = rows.flatMap((row) => [
-    row.candidate_score,
-    row.relative_baseline,
-  ]);
-  const spread = Math.max(...values) - Math.min(...values);
-  const tick = spread > 12 ? 5 : spread > 6 ? 2 : 1;
-  const low = Math.floor(Math.min(0, ...values) / tick) * tick;
-  const high = Math.ceil(Math.max(...values) / tick) * tick;
-  const y = (value) =>
-    bottom - ((value - low) / (high - low || 1)) * (bottom - top);
-  const relative = rows
-    .map((row) => row.relative_score)
-    .filter(Number.isFinite);
-  const relativeMin = Math.floor(Math.min(0.9, ...relative) * 5) / 5;
-  const relativeMax = Math.ceil(Math.max(1.1, ...relative) * 5) / 5;
-  const relativeAxis = (value) => Math.asinh(1.6 * (value - 1));
-  const ry = (value) =>
-    bottom -
-    ((relativeAxis(value) - relativeAxis(relativeMin)) /
-      (relativeAxis(relativeMax) - relativeAxis(relativeMin))) *
-      (bottom - top);
+function gainLabel(row) {
+  const gains = row.improvement;
+  if (gains.W)
+    return (
+      "W 0→" +
+      fixed(row.capability.W, 1) +
+      " · +" +
+      fixed(row.improvement_total, 0)
+    );
+  if (gains.R) return "R +" + fixed(gains.R, 3);
+  if (gains.A) return "A +" + fixed(gains.A, 2) + (gains.E ? " · E +1" : "");
+  return Object.hasOwn(gains, "E") ? "E +" + fixed(gains.E, 2) : "";
+}
+
+function scoreChart(timeline, detail) {
+  const width = Math.max(990, timeline.length * 32 + 82);
+  const height = 341;
+  const left = 43,
+    right = width - 42,
+    top = 56,
+    bottom = 234;
+  const x = (i) => left + ((right - left) * (i + 0.5)) / timeline.length;
+  const y = (score) => bottom - (score / 100) * (bottom - top);
   const chart = svg("svg", {
     viewBox: [0, 0, width, height].join(" "),
     width,
     height,
     class: "evolution-chart",
     role: "group",
-    "aria-label": t("Unified score by round", "各轮统一分数"),
+    "aria-label": t("Cumulative capability score by round", "各轮综合能力分"),
   });
   chart.append(
     svg(
       "text",
-      { x: left, y: 17, class: "evolution-chart-title" },
-      t("Absolute score", "绝对分数"),
-    ),
-    svg(
-      "text",
-      { x: right, y: 17, "text-anchor": "end", class: "evolution-chart-title" },
-      t("Within-fold index (×, compressed)", "同折相对提升（×，压缩刻度）"),
+      { x: left, y: 20, class: "evolution-chart-title" },
+      t(
+        "Capability · 45A + 20W + 20R + 15E",
+        "综合能力分 · 45A + 20W + 20R + 15E",
+      ),
     ),
   );
-  for (let i = 0; i < rows.length;) {
-    const first = i;
-    const phase = rows[i].phase;
-    while (i < rows.length && rows[i].phase === phase) i++;
-    chart.append(
-      svg("rect", {
-        x: x(first) - step / 2,
-        y: 25,
-        width: step * (i - first),
-        height: bottom - 25,
-        class: "evolution-band",
-      }),
-    );
-    chart.append(
-      svg("line", {
-        x1: x(first) - step / 2,
-        x2: x(first) - step / 2,
-        y1: 25,
-        y2: bottom,
-        class: "evolution-divider",
-      }),
-    );
-    chart.append(
-      svg(
-        "text",
-        { x: (x(first) + x(i - 1)) / 2, y: 34, "text-anchor": "middle" },
-        phases[phase],
-      ),
-    );
-  }
-  for (let mark = low; mark <= high; mark += tick) {
+  for (let mark = 0; mark <= 100; mark += 20) {
     chart.append(
       svg("line", {
         x1: left,
@@ -161,167 +148,137 @@ function scoreChart(rows, detail) {
         y2: y(mark),
         class: "evolution-grid",
       }),
-    );
-    chart.append(
       svg(
         "text",
-        { x: left - 8, y: y(mark) + 4, "text-anchor": "end" },
+        { x: left - 7, y: y(mark) + 4, "text-anchor": "end" },
         String(mark),
       ),
     );
   }
-  const boundary = rows.findIndex(
-    (row, i) =>
-      row.split === "holdout-v5" && rows[i - 1]?.split === "holdout-v4",
+  const points = timeline.flatMap((row, i) =>
+    row.kind === "product" ? [] : [{ row, i }],
   );
-  if (boundary >= 0) {
-    const bx = x(boundary) - step / 2;
+  for (const [i, item] of timeline.entries()) {
+    if (item.kind !== "product") continue;
+    const cx = x(i);
+    const label = t("Product milestone", "产品里程碑") + " · " + item.label;
     chart.append(
-      svg("line", {
-        x1: bx,
-        x2: bx,
-        y1: 43,
-        y2: bottom,
-        class: "evolution-dataset-break",
-      }),
       svg(
-        "text",
-        {
-          x: bx - 7,
-          y: 54,
-          "text-anchor": "end",
-          class: "evolution-break-label",
-        },
-        t(
-          "Dataset switch: v4 → v5 (harder, 24–85 mm focal lengths)",
-          "数据集切换：v4 → v5（更难，含 24–85mm 变焦）",
+        "g",
+        { class: "evolution-milestone" },
+        svg("title", {}, label + " · " + item.commit),
+        svg("line", { x1: cx, x2: cx, y1: 39, y2: bottom + 8 }),
+        svg(
+          "text",
+          {
+            x: cx + (cx > width - 155 ? -4 : 4),
+            y: 47,
+            "text-anchor": cx > width - 155 ? "end" : "start",
+          },
+          item.label,
         ),
       ),
     );
   }
-  const relativeTicks = [
-    relativeMin,
-    1,
-    ...[2, 5].filter((mark) => mark < relativeMax - 0.5),
-    relativeMax,
-  ];
-  for (const mark of relativeTicks) {
-    chart.append(
-      svg(
-        "text",
-        { x: right + 7, y: ry(mark) + 4, class: "evolution-relative-label" },
-        fixed(mark, 1),
-      ),
-    );
-  }
   chart.append(
-    svg("line", {
-      x1: left,
-      x2: right,
-      y1: ry(1),
-      y2: ry(1),
-      class: "evolution-relative-baseline",
+    svg("polyline", {
+      points: points
+        .map(({ row, i }) => [x(i), y(row.total)].join(","))
+        .join(" "),
+      class: "evolution-curve",
     }),
   );
-  const points = rows.map((row, i) => ({
-    row,
-    x: x(i),
-    y: y(row.candidate_score),
-  }));
-  for (let i = 0; i < points.length;) {
-    const start = i;
-    const fold = points[i].row.fold;
-    while (i < points.length && points[i].row.fold === fold) i++;
-    if (start > 0 && start !== boundary) {
-      const bx = x(start) - step / 2;
-      chart.append(
-        svg("line", {
-          x1: bx,
-          x2: bx,
-          y1: top,
-          y2: bottom,
-          class: "evolution-divider",
-        }),
-      );
-    }
-    const group = points.slice(start, i);
-    const first = group[0];
-    const training = first.row.parent_score != null;
-    const bx = first.x - step * 0.34;
-    if (training) {
-      chart.append(
-        svg("polyline", {
-          points: [
-            [bx, y(first.row.relative_baseline)],
-            ...group
-              .filter(({ row }) => statusOf(row) === "kept")
-              .map(({ x, y }) => [x, y]),
-          ].join(" "),
-          class: "evolution-curve",
-        }),
-      );
-    }
-    const compared = group.filter(({ row }) => row.relative_score != null);
-    if (training && compared.length) {
-      chart.append(
-        svg("polyline", {
-          points: [
-            [bx, ry(1)],
-            ...compared.map(({ row, x }) => [x, ry(row.relative_score)]),
-          ].join(" "),
-          class: "evolution-relative-curve",
-          "data-fold": fold,
-        }),
-      );
-    }
-    for (const { row, x } of compared) {
-      chart.append(
-        svg("circle", {
-          cx: x,
-          cy: ry(row.relative_score),
-          r: 2.6,
-          class: "evolution-relative-marker " + statusOf(row),
-        }),
-      );
-    }
-  }
-  for (const { row, x: cx, y: cy } of points) {
-    const status = statusOf(row);
+  const labels = [];
+  for (const [round, { row, i }] of points.entries()) {
+    const cx = x(i),
+      cy = y(row.total);
+    const status = row.retreat_reason ? "rejected" : statusOf(row);
+    const parts = describe(row);
+    const label = gainLabel(row);
     const group = svg(
       "g",
       {
         class: "evolution-point " + status,
         tabindex: 0,
         role: "img",
-        "aria-label": describe(row),
+        "aria-label": parts,
+        "data-score": row.total,
       },
-      svg("title", {}, describe(row)),
+      svg("title", {}, parts),
       svg("circle", { cx, cy, r: 13, class: "evolution-hit" }),
-      status === "holdout"
-        ? svg("path", {
-            d: "M " + cx + " " + (cy - 6) + " l 6 6 -6 6 -6 -6 Z",
-            class: "evolution-marker",
-          })
-        : svg("circle", {
-            cx,
-            cy,
-            r: status === "kept" ? 5 : 4,
-            class: "evolution-marker",
-          }),
-      svg(
-        "text",
-        {
-          x: cx,
-          y: bottom + 16,
-          transform: "rotate(52 " + cx + " " + (bottom + 16) + ")",
-          class: "evolution-method",
-        },
-        method(row),
-      ),
+      svg("circle", { cx, cy, r: label ? 5.5 : 4, class: "evolution-marker" }),
     );
+    if (label) {
+      const caption = (row.method ? method(row) : row.label) + " · " + label;
+      const length = Array.from(caption).reduce(
+        (sum, ch) => sum + (ch.codePointAt(0) > 255 ? 12 : 7),
+        0,
+      );
+      const tx = Math.min(cx + 8, width - length - 10);
+      const overlap = (lineY) =>
+        labels.some(
+          (box) =>
+            Math.abs(box.y - lineY) < 16 &&
+            tx < box.x + box.length + 4 &&
+            tx + length + 4 > box.x,
+        );
+      let labelY = Math.max(72, cy - 18);
+      while (overlap(labelY)) {
+        labelY = labelY - 17 < 72 ? cy + 22 : labelY - 17;
+        if (labelY > cy) {
+          while (overlap(labelY)) labelY += 17;
+          break;
+        }
+      }
+      labels.push({ x: tx, y: labelY, length });
+      group.append(
+        svg("line", {
+          x1: cx,
+          x2: Math.max(tx, Math.min(cx, tx + length)),
+          y1: cy,
+          y2: labelY - 4,
+          class: "evolution-divider",
+        }),
+        svg("text", { x: tx, y: labelY, class: "evolution-gain" }, caption),
+      );
+    }
+    if (row.retreat_reason)
+      group.append(
+        svg(
+          "text",
+          {
+            x: cx,
+            y: cy + 18,
+            "text-anchor": "middle",
+            class: "evolution-retreat",
+          },
+          t("▼", "▼"),
+        ),
+      );
+    if (round % 4 === 0 || round === points.length - 1)
+      chart.append(
+        svg(
+          "text",
+          { x: cx, y: bottom + 21, "text-anchor": "middle" },
+          String(round + 1),
+        ),
+      );
+    if (row.split && points[round - 1]?.row.split !== row.split)
+      chart.append(
+        svg(
+          "text",
+          {
+            x: cx - 6,
+            y: bottom + 38,
+            class: "evolution-split",
+            transform: `rotate(30 ${cx - 6} ${bottom + 38})`,
+          },
+          row.split,
+        ),
+      );
     for (const event of ["pointerenter", "focus", "click"])
       group.addEventListener(event, () => {
-        detail.textContent = describe(row);
+        detail.textContent = parts;
       });
     chart.append(group);
   }
@@ -335,7 +292,8 @@ function roundTable(rows) {
     "RotErr (°)",
     "RPE",
     "ms",
-    "Score",
+    t("Raw Score", "原始 Score"),
+    t("Capability", "综合分"),
     t("Decision", "取舍"),
   ].map((label) => node("th", { scope: "col" }, label));
   return node(
@@ -364,6 +322,7 @@ function roundTable(rows) {
                 : fixed(row.parent_score, 3) + " → ") +
                 fixed(row.candidate_score, 3),
             ),
+            node("td", {}, fixed(row.total)),
             node(
               "td",
               {},
@@ -391,57 +350,44 @@ export function evolutionPanel() {
   void fetch("./evolution.json")
     .then(async (response) => {
       if (!response.ok) throw new Error("evolution_missing");
-      const rows = await response.json();
+      const { timeline, weights } = await response.json();
+      const rows = timeline.filter((row) => row.kind === "round");
       const detail = node(
         "p",
         { className: "evolution-detail", role: "status" },
         t(
-          "Focus or hover on a point for its measurements and commit.",
-          "悬停或聚焦圆点可查看指标、假设与提交。",
+          "Focus or hover for the evidence for each round.",
+          "悬停或聚焦查看各项能力、原始跑分和退步原因。",
         ),
       );
+      const labels = [
+        t("Accuracy", "精度"),
+        t("World", "世界系"),
+        t("Robustness", "鲁棒性"),
+        t("Efficiency", "效率"),
+      ];
       body.replaceChildren(
         node(
           "p",
           { className: "evolution-key" },
-          node(
-            "span",
-            { className: "evolution-key-kept" },
-            t("● Kept · train", "● 保留 · 训练"),
+          ...symbols.map((key, i) =>
+            node("span", {}, key + " " + labels[i] + " " + weights[key] + "%"),
           ),
-          node("span", {}, t("○ Discarded", "○ 淘汰")),
+          node("span", {}, t("▼ Rejected or regression", "▼ 淘汰／退步")),
           node(
             "span",
-            { className: "evolution-key-kept" },
-            t("━ Absolute score", "━ 绝对分数"),
-          ),
-          node(
-            "span",
-            { className: "evolution-relative-label" },
-            t("┄ Within-fold index", "┄ 同折相对提升"),
-          ),
-          node(
-            "span",
-            { className: "evolution-key-holdout" },
-            t("◆ Frozen · holdout", "◆ 冻结 · 留出"),
+            {},
+            t("┊ Product milestone (unscored)", "┊ 产品里程碑（不计分）"),
           ),
         ),
-        scoreChart(rows, detail),
+        scoreChart(timeline, detail),
         hintText(
           t(
-            "Scores across folds cannot be compared directly. The dashed index resets to 1.0 at the first same-fold baseline. v5 varies fixed focal lengths across clips.",
-            "跨折分数不可直接比较。虚线从同折首轮基线 1.0 起算。v5 的 24–85mm 指各片段使用不同固定焦距。",
+            "Retained, evidenced gains form the curve. Accuracy is normalized within its fold. Rejected results remain in the details. Cross-fold raw scores are not compared.",
+            "主线累计保留且有实测证据的能力。精度在折内归一化，跨折原始分数不可直接比较。淘汰轮保留实测值与原因。",
           ),
         ),
         detail,
-        node(
-          "p",
-          { className: "hint" },
-          rows
-            .filter((r) => r.decision === "淘汰")
-            .map((r) => method(r) + " · " + r.reason)
-            .join(" ／ "),
-        ),
         node(
           "details",
           {},

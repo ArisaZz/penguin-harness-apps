@@ -2,7 +2,18 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
-type Round = {
+const components = ["A", "W", "R", "E"] as const;
+type Component = (typeof components)[number];
+type Levels = Record<Component, number>;
+type Point = {
+  kind: "round" | "world" | "robustness" | "product";
+  date: string;
+  total: number | null;
+  measured?: Partial<Levels>;
+  capability?: Levels;
+  retreat_reason?: string | null;
+};
+type Round = Point & {
   round: number;
   label: string;
   hypothesis: string;
@@ -17,6 +28,7 @@ type Round = {
   parent_commit: string | null;
   candidate_variant: string;
   parent_score: number | null;
+  parent_metrics: Record<"ATE" | "RotErr" | "RPE" | "latency", number> | null;
   candidate_score: number;
   ATE: number;
   RotErr: number;
@@ -30,6 +42,13 @@ type Round = {
 
 const local = (path: string) =>
   fileURLToPath(new URL(path, import.meta.url).href);
+
+const history = JSON.parse(
+  readFileSync(local("../docs/evolution.json"), "utf8"),
+) as {
+  weights: Levels;
+  timeline: Array<Point | Round>;
+};
 
 it("matches every evolution number to the parent and candidate scoreboard records", () => {
   const snapshot = readFileSync(local("./fixtures/scoreboard.csv"), "utf8");
@@ -46,9 +65,9 @@ it("matches every evolution number to the parent and candidate scoreboard record
       line.split(",").map((value, index) => [fields[index], value]),
     ),
   );
-  const rounds: Round[] = JSON.parse(
-    readFileSync(local("../docs/evolution.json"), "utf8"),
-  );
+  const rounds = history.timeline
+    .filter((point): point is Round => point.kind === "round")
+    .sort((a, b) => a.round - b.round);
   expect(rounds.filter(({ phase }) => phase === "m4")).toHaveLength(5);
   expect(rounds.filter(({ phase }) => phase === "precision")).toHaveLength(5);
   expect(
@@ -92,6 +111,7 @@ it("matches every evolution number to the parent and candidate scoreboard record
       return matches[0];
     };
     const candidate = lookup(round.candidate_variant, round.commit);
+    expect(round.date).toBe(candidate.date);
     expect(round.candidate_score).toBeCloseTo(Number(candidate.score), 10);
     const score =
       100 / (round.ATE + 0.001) +
@@ -122,15 +142,110 @@ it("matches every evolution number to the parent and candidate scoreboard record
         Number(candidate.score) === 0 ? 1 : null,
       );
     }
-    if (round.parent_variant && round.parent_commit)
-      expect(round.parent_score).toBeCloseTo(
-        Number(lookup(round.parent_variant, round.parent_commit).score),
-        10,
-      );
-    else expect(round.phase).toBe("frozen");
+    if (round.parent_variant && round.parent_commit) {
+      const parent = lookup(round.parent_variant, round.parent_commit);
+      expect(round.parent_score).toBeCloseTo(Number(parent.score), 10);
+      for (const key of ["ATE", "RotErr", "RPE", "latency"] as const)
+        expect(round.parent_metrics?.[key]).toBe(Number(parent[key]));
+    } else expect(round.phase).toBe("frozen");
     for (const key of ["ATE", "RotErr", "RPE", "latency"] as const) {
       expect(round[key], `${round.label} ${key}`).toBe(Number(candidate[key]));
     }
     if (round.decision === "淘汰") expect(round.reason).not.toBe("");
   }
+});
+
+it("combines evidenced components in order and explains discarded regressions", () => {
+  const checks = JSON.parse(
+    readFileSync(local("./fixtures/capability-evidence.json"), "utf8"),
+  );
+  const workspace = local("../../../../runs/capability-evidence.json");
+  if (existsSync(workspace))
+    expect(JSON.parse(readFileSync(workspace, "utf8"))).toEqual(checks);
+  expect(history.weights).toEqual({ A: 45, W: 20, R: 20, E: 15 });
+  const baselines = new Map<string, NonNullable<Round["parent_metrics"]>>();
+  const kept = { A: 0, W: 0, R: 0, E: 0 };
+  let previous = 0;
+  let time = 0;
+  for (const point of history.timeline) {
+    const date = Date.parse(point.date);
+    expect(date).toBeGreaterThanOrEqual(time);
+    time = date;
+    if (point.kind === "product") {
+      expect(point.total).toBeNull();
+      expect(point.measured).toBeUndefined();
+      continue;
+    }
+    let rejected = false;
+    const measured: Partial<Levels> = {};
+    if (point.kind === "round") {
+      const row = point as Round;
+      rejected = row.decision === "淘汰";
+      if (rejected) expect(point.retreat_reason).toBeTruthy();
+      measured.E = Math.min(1, 20 / row.latency);
+      if (row.parent_metrics) {
+        if (!baselines.has(row.fold))
+          baselines.set(row.fold, row.parent_metrics);
+        const baseline = baselines.get(row.fold)!;
+        measured.A = Math.min(
+          1,
+          Math.max(
+            0,
+            (["ATE", "RotErr", "RPE"] as const)
+              .map(
+                (key) =>
+                  (baseline[key] - row[key]) / Math.max(0.001, baseline[key]),
+              )
+              .reduce((sum, value) => sum + value, 0) / 3,
+          ),
+        );
+      }
+    } else if (point.kind === "world") {
+      const w = checks.world;
+      expect(point).toMatchObject(w);
+      measured.W =
+        w.output && w.confidence_levels && w.film_comparison
+          ? 1
+          : w.output && w.synthetic
+            ? 0.5
+            : 0;
+    } else {
+      expect(point).toMatchObject(checks.robustness);
+      const { gray, occlusion, low_texture } = checks.robustness;
+      const passed = low_texture.clips.filter(
+        (clip: { frames: number; ATE: number; RotErr: number }) =>
+          clip.frames >= 2 &&
+          clip.ATE <= low_texture.max_ate_cm &&
+          clip.RotErr <= low_texture.max_rotation_deg,
+      ).length;
+      measured.R =
+        (1 -
+          gray.missed / gray.total +
+          1 -
+          occlusion.false_visible / occlusion.total +
+          passed / low_texture.clips.length) /
+        3;
+    }
+    expect(Object.keys(point.measured ?? {}).sort()).toEqual(
+      Object.keys(measured).sort(),
+    );
+    for (const k of components)
+      if (measured[k] !== undefined)
+        expect(point.measured?.[k]).toBeCloseTo(measured[k], 10);
+    if (!rejected)
+      for (const k of components) kept[k] = Math.max(kept[k], measured[k] ?? 0);
+    for (const k of components)
+      expect(point.capability?.[k]).toBeCloseTo(kept[k], 10);
+    const total = components.reduce(
+      (sum, k) => sum + history.weights[k] * kept[k],
+      0,
+    );
+    expect(point.total).toBeCloseTo(total, 10);
+    expect(total).toBeLessThanOrEqual(100);
+    expect(total >= previous || Boolean(point.retreat_reason)).toBe(true);
+    previous = total;
+  }
+  expect(
+    history.timeline.filter((point) => point.kind === "product"),
+  ).toHaveLength(3);
 });

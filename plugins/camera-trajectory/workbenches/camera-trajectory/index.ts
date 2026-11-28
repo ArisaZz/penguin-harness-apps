@@ -120,6 +120,9 @@ interface Job {
   summary?: Summary;
   error?: string;
   blendError?: string;
+  failure?: Failure;
+  exportFailure?: Failure;
+  agentFallback?: Failure;
   canCancel?: boolean;
   progress?: Progress;
 }
@@ -262,6 +265,27 @@ async function sendFile(
   };
 }
 
+type Failure = {
+  stage: "environment" | "agent-session" | "tracking" | "checking" | "export";
+  detail: string;
+  exitCode?: number;
+  signal?: string;
+};
+
+function failure(stage: Failure["stage"], error: unknown): Failure {
+  const processError = error as { code?: unknown; signal?: unknown } | null;
+  return {
+    stage,
+    detail: describe(error),
+    exitCode:
+      typeof processError?.code === "number" ? processError.code : undefined,
+    signal:
+      typeof processError?.signal === "string"
+        ? processError.signal
+        : undefined,
+  };
+}
+
 function describe(reason: unknown) {
   if (!(reason instanceof Error)) return String(reason).slice(0, 450);
   const subprocess = reason as Error & {
@@ -270,9 +294,7 @@ function describe(reason: unknown) {
     stdout?: string;
   };
   if (subprocess.code === "ENOENT") return "executable_missing";
-  const detail = [subprocess.stderr, subprocess.stdout]
-    .filter(Boolean)
-    .join("\n")
+  const detail = (subprocess.stderr?.trim() || subprocess.stdout || "")
     .trim()
     .split("\n")
     .filter((line) => line.trim() && !line.startsWith("CAMERA_PROGRESS "))
@@ -549,17 +571,24 @@ export default {
           const dir = jobDir(job.id);
           job.blends[mode] = "queued";
           delete job.blendError;
+          delete job.exportFailure;
           await save(job);
           try {
-            if (job.mode === "agent")
-              await agentCommand(
-                job,
-                dir,
-                await runtime.python(),
-                true,
-                controller!.signal,
-              );
-            else {
+            if (job.mode === "agent") {
+              try {
+                await agentCommand(
+                  job,
+                  dir,
+                  await runtime.python(),
+                  true,
+                  controller!.signal,
+                );
+                await localArtifact(path.join(dir, blendFile(mode)));
+              } catch (error) {
+                await fallBackToLocal(job, "export", error);
+              }
+            }
+            if (job.mode !== "agent") {
               progress.export = 0;
               await command(blendCommand(dir, mode, true), dir, true);
             }
@@ -567,13 +596,39 @@ export default {
             job.blends[mode] = "available";
           } catch (error) {
             job.blends[mode] = "failed";
-            job.blendError = cancelled() ? "job_cancelled" : describe(error);
+            job.exportFailure = failure("export", error);
+            job.blendError = cancelled()
+              ? "job_cancelled"
+              : job.exportFailure.detail;
           }
           await save(job);
           if (job.mode === "agent")
             host.log(
               `Camera trajectory Agent export ${job.id} session ${job.agent?.sessionId ?? "unavailable"}: ${mode}: ${job.blends[mode]}`,
             );
+        }
+
+        async function fallBackToLocal(
+          job: Job,
+          stage: Failure["stage"],
+          error: unknown,
+        ) {
+          controller!.signal.throwIfAborted();
+          job.agentFallback = failure(stage, error);
+          job.mode = "local";
+          job.status = stage === "export" ? job.status : "tracking";
+          host.log(
+            `Camera trajectory job ${job.id} fell back to local: ${JSON.stringify(job.agentFallback)}`,
+          );
+          await save(job);
+        }
+
+        async function validateTrajectory(python: string, dir: string) {
+          await localArtifact(path.join(dir, "trajectory.json"));
+          const { stdout } = await command(verifyCommand(python, dir), dir);
+          const summary = JSON.parse(stdout) as Summary;
+          if (summary.frames > maxFrames) throw new Error("clip_too_long");
+          return summary;
         }
 
         async function runJob({ job, exportOnly }: Work) {
@@ -585,22 +640,33 @@ export default {
             await exportBlend(job, blendMode);
             return;
           }
+          const requestedAgent = job.mode === "agent";
+          let stage: Failure["stage"] = "environment";
           try {
-            const useAgent = job.mode === "agent";
-            job.status = useAgent ? "agent-running" : "tracking";
+            job.status = requestedAgent ? "agent-running" : "tracking";
             await save(job);
             const python = await runtime.python();
-            const trajectory = path.join(dir, "trajectory.json");
-            if (useAgent)
-              await agentCommand(job, dir, python, false, controller!.signal);
-            else await command(trackCommand(python, job, dir), dir, true);
-            controller!.signal.throwIfAborted();
-            await localArtifact(trajectory);
-            job.status = "checking";
-            await save(job);
-            const { stdout } = await command(verifyCommand(python, dir), dir);
-            const summary = JSON.parse(stdout) as Summary;
-            if (summary.frames > maxFrames) throw new Error("clip_too_long");
+            let summary: Summary | undefined;
+            if (requestedAgent) {
+              stage = "agent-session";
+              try {
+                await agentCommand(job, dir, python, false, controller!.signal);
+                controller!.signal.throwIfAborted();
+                stage = "checking";
+                summary = await validateTrajectory(python, dir);
+              } catch (error) {
+                await fallBackToLocal(job, stage, error);
+              }
+            }
+            if (!summary) {
+              stage = "tracking";
+              await command(trackCommand(python, job, dir), dir, true);
+              controller!.signal.throwIfAborted();
+              stage = "checking";
+              job.status = "checking";
+              await save(job);
+              summary = await validateTrajectory(python, dir);
+            }
             await copyFile(
               path.join(tools, "blender_export.py"),
               path.join(dir, "build_camera_in_blender.py"),
@@ -613,13 +679,14 @@ export default {
             ) {
               job.blends.world = "absent";
             } else if (blendMode) {
-              if (useAgent) {
+              if (job.mode === "agent") {
                 try {
                   await localArtifact(path.join(dir, blendFile(blendMode)));
                   job.blends[blendMode] = "available";
                 } catch (error) {
                   job.blends[blendMode] = "failed";
-                  job.blendError = describe(error);
+                  job.exportFailure = failure("export", error);
+                  job.blendError = job.exportFailure.detail;
                 }
               } else {
                 job.status = "exporting";
@@ -629,14 +696,15 @@ export default {
             job.status = "completed";
           } catch (error) {
             job.status = cancelled() ? "cancelled" : "failed";
-            job.error = cancelled() ? "job_cancelled" : describe(error);
+            if (!cancelled()) job.failure = failure(stage, error);
+            job.error = cancelled() ? "job_cancelled" : job.failure?.detail;
             if (blendMode && job.blends[blendMode] === "queued") {
               job.blends[blendMode] = "failed";
               job.blendError = job.error;
             }
           }
           await save(job);
-          if (job.mode === "agent") {
+          if (requestedAgent) {
             const outcome =
               job.status === "completed"
                 ? `verified ${job.summary?.frames} frames at ${path.join(dir, "trajectory.json")}, exports ${JSON.stringify(job.blends)}`

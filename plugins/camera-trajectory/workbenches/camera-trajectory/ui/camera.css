@@ -51,13 +51,30 @@
   display: grid;
   gap: 1rem;
   grid-template-columns: minmax(0, 1.55fr) minmax(18rem, 1fr);
-  align-items: start;
+  align-items: stretch;
 }
 .camera-left,
 .camera-right {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 1rem;
   min-width: 0;
+}
+.camera-left > .camera-card:last-child,
+.camera-right > .camera-card:first-child {
+  flex: 1;
+}
+.camera-right > .camera-card:first-child {
+  display: flex;
+  flex-direction: column;
+}
+.camera-right .camera-3d-view:not([hidden]) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+.camera-right .camera-3d {
+  flex: 1 0 auto;
 }
 .camera-card {
   overflow: hidden;
@@ -589,39 +606,21 @@
   display: none;
 }
 
-.evolution-dataset-break {
-  stroke: var(--wb-fg);
-  stroke-width: 1.5;
-  stroke-dasharray: 6 4;
+.evolution-milestone {
+  color: var(--wb-muted);
 }
-
-.evolution-break-label {
-  color: var(--wb-fg);
-  font-weight: 650;
-}
-
-.evolution-relative-label {
-  color: var(--wb-tone-info-fg);
-}
-
-.evolution-relative-baseline {
-  stroke: var(--wb-tone-info-fg);
-  opacity: 0.38;
-  stroke-dasharray: 2 5;
-}
-
-.evolution-relative-curve {
-  fill: none;
-  stroke: var(--wb-tone-info-fg);
-  stroke-width: 1.8;
+.evolution-milestone line {
+  stroke: currentColor;
   stroke-dasharray: 5 4;
 }
-
-.evolution-relative-marker {
-  fill: var(--wb-canvas);
-  stroke: var(--wb-tone-info-fg);
+.evolution-gain {
+  font-weight: 650;
+  color: var(--wb-fg);
 }
-
-.evolution-relative-marker.rejected {
-  stroke: var(--wb-muted);
+.evolution-retreat {
+  color: var(--wb-muted);
+  font-size: 9px;
+}
+.evolution-split {
+  font-size: 10px;
 }

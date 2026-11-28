@@ -19,11 +19,11 @@
 
 任务完成后可播放视频或拖动序列帧进度条、点击曲线选时，对照世界系和骨盆系，查看背景残差与主体覆盖，再下载轨迹 JSON、Blender 脚本和已生成的 `.blend`。执行脚本时将 `trajectory.json` 放在 `build_camera_in_blender.py` 旁边。[Agent 指令模板](skills/camera-trajectory/SKILL.md)
 
-工作台底部默认显示统一分数曲线。v4 → v5 有数据集断点，虚线以同折首轮基线 1.0 起算，悬停或聚焦查看涨跌原因、指标与提交。[原始轮次数据](docs/evolution.json)
+工作台底部默认显示 0–100 综合能力分。精度、世界系、鲁棒性、效率的权重分别是 45%、20%、20%、15%。主线累计有证据且保留的能力，悬停查看折名、逐轮原始指标和淘汰原因。产品里程碑以竖线标出。[原始轮次数据](docs/evolution.json)
 
 ### 第一次使用
 
-空状态可点「用示例片段试试」运行内置的合成环绕。上传框支持拖入视频，或拖入 PNG 与内参文件，并显示文件大小、分辨率及可读时长。顶部「操作引导」可重新打开三步提示。本地任务展示解码、前景、几何、时序及按需导出的进度，运行中可取消。正在运行的 Agent 会话通过宿主停止。3D 图例可点「这是什么？」查看。空格播放或暂停，左右键逐帧，R 复位视角。
+空状态可点「用示例片段试试」，本地反求内置合成环绕并提供 3D 和 JSON 下载。Agent 不可用时自动转本地，状态区显示原因。[示例布局与导出](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/workbench-sample-layout.png)上传框支持拖入视频，或拖入 PNG 与内参文件，并显示文件大小、分辨率及可读时长。顶部「操作引导」可重新打开三步提示。本地任务展示解码、前景、几何、时序及按需导出的进度，运行中可取消。正在运行的 Agent 会话通过宿主停止。3D 图例可点「这是什么？」查看。空格播放或暂停，左右键逐帧，R 复位视角。
 
 [初次使用](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/workbench-onboarding.png) · [深色预览](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/workbench-dark.png) · [统一分数曲线](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/workbench-score.png)
 

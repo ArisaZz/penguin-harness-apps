@@ -267,6 +267,11 @@ const sequenceSeek = node("input", {
   "aria-label": t("Sequence frame", "序列帧"),
 });
 sequenceSeek.addEventListener("input", draw);
+const fallbackNotice = node("p", {
+  className: "camera-status camera-fallback",
+  role: "status",
+  hidden: true,
+});
 const example = button(
   t("Try the sample clip", "用示例片段试试"),
   loadExample,
@@ -604,6 +609,7 @@ document.body.append(
           t("Analyze a clip", "分析片段"),
           upload,
           status,
+          fallbackNotice,
           repair,
           progressPanel,
           cancelJob,
@@ -840,7 +846,7 @@ async function loadExample() {
     height.value = "1.65";
     changeSource();
     height.value = "1.65";
-    if (!submit.disabled) upload.requestSubmit(submit);
+    if (!submit.disabled) await submitInput("local", false);
     else message("executable_missing", true);
   } catch {
     message("example_missing", true);
@@ -1032,8 +1038,15 @@ async function startEnvironmentSetup() {
   }
 }
 
-upload.addEventListener("submit", async (event) => {
+upload.addEventListener("submit", (event) => {
   event.preventDefault();
+  void submitInput(
+    event.submitter === submitAgent ? "agent" : "local",
+    blend.checked,
+  );
+});
+
+async function submitInput(mode, exportBlend) {
   if (busy) return;
   const movie = file.files?.[0];
   const png = sourceType.value === "png";
@@ -1054,9 +1067,9 @@ upload.addEventListener("submit", async (event) => {
     const query = new URLSearchParams({
       name: png ? frames[0].name + " … " + frames.at(-1).name : movie.name,
       height: height.value,
-      blend: blend.checked ? "1" : "0",
-      blendMode: blend.checked ? blendMode.value : "world",
-      mode: event.submitter === submitAgent ? "agent" : "local",
+      blend: exportBlend ? "1" : "0",
+      blendMode: exportBlend ? blendMode.value : "world",
+      mode,
     });
     const headers = { "content-type": "application/octet-stream" };
     let job;
@@ -1116,7 +1129,7 @@ upload.addEventListener("submit", async (event) => {
     busy = false;
     syncUploadControls();
   }
-});
+}
 
 function historyItem(job) {
   const b = button("", () => {
@@ -1272,7 +1285,7 @@ function displayMetrics(job) {
 }
 
 function renderAgent(job) {
-  const id = job?.mode === "agent" ? job.id : null;
+  const id = job?.agent ? job.id : null;
   if (id === agentWatched) return;
   agentSource?.close();
   agentWatched = id;
@@ -1311,6 +1324,26 @@ function renderAgent(job) {
       void refresh();
     }
   };
+}
+
+function failureText(failure) {
+  const labels = {
+    environment: t("Environment", "环境"),
+    "agent-session": t("Agent session", "Agent 会话"),
+    tracking: t("Tracking", "轨迹反求"),
+    checking: t("Validation", "轨迹校验"),
+    export: t("Blender export", "Blender 导出"),
+  };
+  return [
+    labels[failure.stage],
+    failure.exitCode == null
+      ? null
+      : t(`exit ${failure.exitCode}`, `退出码 ${failure.exitCode}`),
+    failure.signal,
+    errors[failure.detail] ?? failure.detail,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function render() {
@@ -1358,7 +1391,16 @@ function render() {
   if (!busy || job) {
     const notice = job?.error ?? job?.blendError;
     message(notice || phases[job?.status], !!notice);
+    const details = job?.failure ?? job?.exportFailure;
+    if (notice && details) status.textContent += " " + failureText(details);
+    else if (notice && !errors[notice] && notice !== status.textContent)
+      status.textContent += " " + notice;
   }
+  fallbackNotice.hidden = !job?.agentFallback;
+  fallbackNotice.textContent = job?.agentFallback
+    ? t("Switched to local tracking. ", "已改用本地反求。") +
+      failureText(job.agentFallback)
+    : "";
   const metricsKey = [
     job?.id,
     job?.status,
