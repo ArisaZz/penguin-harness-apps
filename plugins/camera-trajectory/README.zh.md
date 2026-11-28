@@ -25,7 +25,7 @@
 
 空状态可点「用示例片段试试」运行内置的合成环绕。上传框支持拖入视频，或拖入 PNG 与内参文件，并显示文件大小、分辨率及可读时长。顶部「操作引导」可重新打开三步提示。本地任务展示解码、前景、几何、时序及按需导出的进度，运行中可取消。正在运行的 Agent 会话通过宿主停止。3D 图例可点「这是什么？」查看。空格播放或暂停，左右键逐帧，R 复位视角。
 
-[初次使用](docs/workbench-onboarding.png) · [深色预览](docs/workbench-dark.png) · [统一分数曲线](docs/workbench-score.png)
+[初次使用](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/workbench-onboarding.png) · [深色预览](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/workbench-dark.png) · [统一分数曲线](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/workbench-score.png)
 
 ### 查看 3D 轨迹
 
@@ -64,21 +64,19 @@ docker run --rm --network none -v /path/job:/job camera-trajectory-cpu \
 
 ## 指标
 
-现行验收使用 holdout-v4。冻结版只评一次，两个入口使用同一组 40 段、各 5,000 帧，单逻辑核、OpenCV 单线程。
+冻结版只在 holdout-v5 上验收一次，两条路径用同批 40 段、各 5,000 帧。数据覆盖 24–85 mm 七档固定焦距，CPU 绑单逻辑核，OpenCV 单线程。
 
 | 入口 | 段数 | ATE cm | RotErr ° | RPE | CPU ms/帧 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 正式入口 · PNG + 内参 (`views-review`) | 40 | 35.88 | 6.31 | 5.56 | 7.65 |
-| 视频入口 · 无内参 MP4 (`movie`) | 40 | 57.58 | 8.37 | 8.02 | 7.22 |
+| 正式入口 · PNG + 内参 (`views-review`) | 40 | 33.94 | 6.67 | 4.96 | 9.13 |
+| 视频入口 · 无内参 MP4 (`movie`) | 40 | 86.84 | 11.44 | 10.57 | 10.13 |
 
-正式入口的旋转与耗时达标，ATE 超出 20 cm。 视频入口用于从无内参的现有片段预览运镜。[逐类结果](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v4-results.md)
+正式入口的 ATE 未达到 20 cm 目标。 视频通过地面消失线尝试估计焦距与主点，证据不足时使用 35 mm 等效焦距和画面中心。自检卡片显示估计可信度与回退状态。[焦距自检截图](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/workbench-lens.png) · [逐类结果](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v5-results.md)
 
 ## 局限
 
-位姿和权重沿用上一发布版。五帧航向融合、短遮挡桥接与重拟合平移头在开发折上未带来稳定收益。
+- 十段真片的地面证据均未达到最终焦距门控，逐帧轨迹沿用 35 mm 基线。变焦距合成训练折观察到改善，真实影片精度改善仍需验证。
+- 同动四段未对齐位置 RMSE 均值为正式入口 132.59 cm、视频入口 189.46 cm。精确米制用途优先用标定帧序列并核对关键构图。
+- 完全遮挡误报为正式入口 3/210、视频入口 4/210。遮挡期间尺度和轨迹可能漂移。
 
-- **同动与快速转向。** 本轮训练组合暴露了开场就存在的方位偏差。v4 四段同动未对齐位置 RMSE 均值为正式入口 129.38 cm、视频入口 198.19 cm。需要米制位置时优先使用标定帧序列，保留可追踪背景并核对轨迹。
-- **遮挡。** v4 完全遮挡误报分别为 0/230（0.00%）、5/230（2.17%）。主体消失时几何和已观测位姿只能提供有限约束。导出前查看遮挡区间与两侧的轨迹。
-- **数据覆盖。** `038-target-and-camera-alpha` 中有 27 帧相机低于地面。主表保留预先封存的全部片段。本轮配比覆盖七类，低纹理、单独裁切和强透视缺少独立类别。
-
-[原片与 Blender 代理的历史对照](docs/film-preview.jpg)
+[十段真片逐项复核](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/movie-lens-results.md) · [原片与 Blender 代理的历史对照](docs/film-preview.jpg)

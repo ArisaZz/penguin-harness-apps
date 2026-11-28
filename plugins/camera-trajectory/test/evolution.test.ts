@@ -64,6 +64,14 @@ it("matches every evolution number to the parent and candidate scoreboard record
       ),
   ).toBe(true);
 
+  expect(
+    rounds
+      .filter(
+        ({ phase, split }) => phase === "frozen" && split === "holdout-v5",
+      )
+      .map(({ candidate_variant }) => candidate_variant),
+  ).toEqual(["candidate/views-review", "candidate/movie"]);
+
   for (const [index, round] of rounds.entries()) {
     expect(round.round).toBe(index + 1);
     expect(round.hypothesis).not.toBe("");

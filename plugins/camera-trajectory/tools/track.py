@@ -17,6 +17,7 @@ import numpy as np
 from floor_signature import suitable_proxy_view
 from foreground import foreground_box
 from ground import ground_step, vanishing_axes
+from movie_intrinsics import calibrate_video
 from movie_subject import MovieSubject, foreground_features
 from precision_pose import VARIANTS as PRECISION_VARIANTS, VIEW_VARIANTS, precise_track
 from pose_crop import REFERENCE_HEIGHT
@@ -83,7 +84,8 @@ def video_open(path):
     if not capture.isOpened() or min(w,h,fps) <= 0:
         capture.release()
         raise ValueError("Video has no readable stream")
-    progress.frame_count(max(0,round(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)))
+    frame_total = capture.get(cv2.CAP_PROP_FRAME_COUNT)
+    progress.frame_count(max(0,round(frame_total)) if math.isfinite(frame_total) else 0)
 
     def frames():
         count = 0
@@ -100,6 +102,15 @@ def video_open(path):
 
     return frames(), {"width":w,"height":h,"fx":w*35/36,"fy":w*35/36,
                       "cx":w/2,"cy":h/2,"fps":fps,"estimated":True}
+
+
+def movie_open(path):
+    images,k = video_open(path)
+    cpu,wall = process_time_ns(),perf_counter_ns()
+    calibrated,details = calibrate_video(path,k["width"],k["height"])
+    k.update(calibrated)
+    k["_lens"] = (details,(process_time_ns()-cpu)/1e6,(perf_counter_ns()-wall)/1e6)
+    return images,k
 
 
 def box_anchor(box, k, height):
@@ -179,11 +190,19 @@ def movie_input(images, intrinsics, subject_height):
     started=process_time_ns(),perf_counter_ns()
     use_proxy=sum(suitable_proxy_view(f) for f in opening[::3])>=2
     cpu,wall=(process_time_ns()-started[0])/1e6,(perf_counter_ns()-started[1])/1e6
-    result=track(chain(opening,source),intrinsics,
+    k = dict(intrinsics)
+    lens = k.pop("_lens",None)
+    result=track(chain(opening,source),k,
                  "views-review" if use_proxy else "movie-generic",subject_height)
     d=result["diagnostics"]
     d.update(variant="movie",movie_backend="proxy-geometry" if use_proxy else "general-video",
              movie_probe_cpu_ms=cpu)
+    if lens:
+        details,calibration_cpu,calibration_wall = lens
+        d["lens"] = details
+        d["movie_calibration_cpu_ms"] = calibration_cpu
+        cpu += calibration_cpu
+        wall += calibration_wall
     d["latency_ms"]+=cpu/len(result["frames"])
     d["wall_latency_ms"]+=wall/len(result["frames"])
     return result
@@ -378,7 +397,8 @@ def main():
             p.error("--images requires --intrinsics")
         images,k = image_reader(args.images),{}
     else:
-        images,k = video_open(args.video)
+        use_auto = args.intrinsics is None and args.variant in (None,"movie")
+        images,k = (movie_open if use_auto else video_open)(args.video)
     if args.intrinsics:
         k.update(json.loads(args.intrinsics.read_text()))
         k["estimated"] = False

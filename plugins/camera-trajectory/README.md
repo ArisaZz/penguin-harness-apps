@@ -20,7 +20,7 @@ Review the video or use the sequence scrubber, then check the top view, elevatio
 
 Try the bundled synthetic orbit from the empty state. Drop a video, or PNG frames and intrinsics, into the upload area to see file details. Reopen the three-step guide from the header. Local jobs show decoding, foreground, geometry and temporal progress, plus export when requested. Cancel a running local job in the workbench. Stop an active Agent session from the host. Open the 3D legend for the frustum and path. Use Space to play or pause, the left and right arrows to step, and R to reset the view.
 
-[First launch](docs/workbench-onboarding.png) · [Dark preview](docs/workbench-dark.png) · [Unified score curve](docs/workbench-score.png)
+[First launch](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/workbench-onboarding.png) · [Dark preview](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/workbench-dark.png) · [Unified score curve](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/workbench-score.png)
 
 ### Explore the 3D path
 
@@ -57,21 +57,19 @@ docker run --rm --network none -v /path/job:/job camera-trajectory-cpu \
 
 ## Measurements
 
-Holdout-v4 is the current acceptance set. The frozen candidate was evaluated once on 40 clips and 5,000 frames per input path, using one CPU core and single-threaded OpenCV.
+Holdout-v5 evaluated the frozen candidate once on 40 clips and 5,000 frames per entry point. The benchmark includes seven fixed focal lengths from 24 to 85 mm. CPU timing uses one logical core and single-threaded OpenCV.
 
 | Entry point | Clips | ATE cm | RotErr ° | RPE | CPU ms/frame |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Formal benchmark · PNG + intrinsics (`views-review`) | 40 | 35.88 | 6.31 | 5.56 | 7.65 |
-| Convenience input · uncalibrated MP4 (`movie`) | 40 | 57.58 | 8.37 | 8.02 | 7.22 |
+| Formal benchmark · PNG + intrinsics (`views-review`) | 40 | 33.94 | 6.67 | 4.96 | 9.13 |
+| Convenience input · uncalibrated MP4 (`movie`) | 40 | 86.84 | 11.44 | 10.57 | 10.13 |
 
-The formal path misses the targets for ATE. The uncalibrated video path is intended for quick previews from existing footage. [Holdout-v4 results by case](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v4-results.md)
+Movie input uses ground vanishing lines to estimate a fixed focal length when enough views agree. It estimates the principal point when the data constrain it. The diagnostics show confidence and identify the 35 mm fallback. [Lens diagnostics](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/workbench-lens.png) · [Validation by case](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v5-results.md)
 
 ## Limitations
 
-The five-frame heading fit, occlusion bridge and translation-head refit produced no consistent improvement on the development fold. The released model remains the training baseline.
-
-- **Simultaneous camera and subject motion.** The four such clips had mean unaligned position RMSE of 129.38 cm on the calibrated path and 198.19 cm on the video path. Prefer measured intrinsics for metric work and inspect the recovered trajectory.
-- **Full occlusion.** The calibrated and video paths recorded 0/230 and 5/230 false-visible frames. Check the intervals around disappearance and recovery before export.
-- **Dataset coverage.** One clip contains 27 frames with the camera below the floor. The sealed 40-clip set remains the basis of the table. The seven-case split has no standalone low-texture, cropped or strong-perspective class.
+- The final gate fell back to 35 mm for all ten supplied film clips. A paired synthetic training set improved. The film comparison gives geometry, scale, jitter, and composition proxies. [Film comparison by clip](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/movie-lens-results.md)
+- With simultaneous target and camera motion, mean unaligned position RMSE was 132.59 cm with calibration and 189.46 cm with video. Prefer the calibrated input for metric comparisons.
+- Full occlusion yielded 3/210 and 4/210 false-visible frames, respectively. Check the trajectory around hidden intervals.
 
 [Historical source and Blender proxy comparisons](docs/film-preview.jpg)

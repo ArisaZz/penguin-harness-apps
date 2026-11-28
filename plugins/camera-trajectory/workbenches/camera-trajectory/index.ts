@@ -76,6 +76,14 @@ interface Summary {
   rotation_high_frequency_deg2: number | null;
   shots: number;
   intrinsics: { estimated?: boolean; width: number; height: number };
+  lens?: {
+    source: "ground-vanishing-points" | "default-35mm";
+    confidence: number;
+    focal_mm_equivalent: number;
+    principal_point_estimated: boolean;
+    principal_x_px: number;
+    principal_y_px: number;
+  };
 }
 
 interface Job {
