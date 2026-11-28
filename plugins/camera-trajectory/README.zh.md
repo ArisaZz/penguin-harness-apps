@@ -19,7 +19,13 @@
 
 任务完成后可播放视频或拖动序列帧进度条、点击曲线选时，检查俯视轨迹、背景残差和主体覆盖，再下载轨迹 JSON、Blender 脚本和已生成的 `.blend`。执行脚本时将 `trajectory.json` 放在 `build_camera_in_blender.py` 旁边。[Agent 指令模板](skills/camera-trajectory/SKILL.md)
 
-在工作台底部展开「优化记录」，可查看各轮假设、候选、得分、淘汰结果及冻结留出验收。[原始轮次数据](docs/evolution.json)
+工作台底部默认显示统一分数曲线，聚焦或悬停可查看假设、指标和提交。[原始轮次数据](docs/evolution.json)
+
+### 第一次使用
+
+空状态可点「用示例片段试试」运行内置的合成环绕。上传框支持拖入视频，或拖入 PNG 与内参文件，并显示文件大小、分辨率及可读时长。顶部「操作引导」可重新打开三步提示。本地任务展示解码、前景、几何、时序及按需导出的进度，运行中可取消。正在运行的 Agent 会话通过宿主停止。3D 图例可点「这是什么？」查看。空格播放或暂停，左右键逐帧，R 复位视角。
+
+[初次使用](docs/workbench-onboarding.png) · [深色预览](docs/workbench-dark.png) · [统一分数曲线](docs/workbench-score.png)
 
 ### 查看 3D 轨迹
 

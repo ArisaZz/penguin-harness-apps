@@ -12,9 +12,26 @@ const phases = {
   checking: t("Checking trajectory", "正在校验轨迹"),
   exporting: t("Building Blender file", "正在生成 Blender 文件"),
   completed: t("Ready", "可下载"),
+  cancelled: t("Cancelled", "已取消"),
   failed: t("Failed", "失败"),
 };
 const errors = {
+  job_cancelled: t(
+    "The job was cancelled. Select or upload a clip to start again.",
+    "任务已取消。可重新选择或上传片段再试。",
+  ),
+  cannot_cancel: t(
+    "The job has already ended or is running in an Agent session.",
+    "任务已结束，或正在 Agent 会话中运行。",
+  ),
+  example_missing: t(
+    "The built-in clip could not load. Choose a local video or try again.",
+    "内置片段加载失败。可以重试或选择本地视频。",
+  ),
+  network: t(
+    "The workbench connection was interrupted. Check the server and retry.",
+    "工作台连接中断。请检查服务端后重试。",
+  ),
   select_video: t("Choose a video first.", "请先选择一段视频。"),
   file_too_large: t("The upload limit is 48 MiB.", "上传上限为 48 MiB。"),
   unsupported_container: t(
@@ -85,6 +102,7 @@ let runtime = null;
 let checkingEnvironment = false;
 let environmentPoll;
 let previewIndex = -1;
+let sequencePlayback;
 
 const file = node("input", {
   type: "file",
@@ -128,6 +146,8 @@ const variant = node(
   node("option", { value: "movie" }, t("Movie tracking", "电影跟踪")),
 );
 const videoField = field(t("Video file", "视频文件"), file);
+const sourceHint = hint("");
+const fileInfo = node("p", { className: "camera-file-info", role: "status" });
 const pngFields = node(
   "div",
   { hidden: true },
@@ -138,13 +158,24 @@ const pngFields = node(
   field("intrinsics.json", calibration),
   field(t("Tracking mode", "跟踪分支"), variant),
 );
-sourceType.addEventListener("change", () => {
+function changeSource() {
   const png = sourceType.value === "png";
   videoField.hidden = png;
   pngFields.hidden = !png;
   if (height.value === (png ? "1.74" : "1.65"))
     height.value = png ? "1.65" : "1.74";
-});
+  sourceHint.textContent = png
+    ? t(
+        "Formal input · Original frames and lens calibration give the most reliable metric scale.",
+        "正式入口 · 原始帧加实测内参，适合需要米制精度的镜头。",
+      )
+    : t(
+        "Convenience input · Open a video directly. Lens calibration is estimated, so scale can vary.",
+        "便捷入口 · 直接使用视频，内参自动估计，米制尺度可能有偏差。",
+      );
+  void updateFileInfo();
+}
+sourceType.addEventListener("change", changeSource);
 const height = node("input", {
   type: "number",
   name: "height",
@@ -169,6 +200,26 @@ const submitAgent = node(
   t("Run with Agent", "交给 Agent 运行"),
 );
 const status = node("p", { className: "camera-status", role: "status" });
+const repair = button("", () => {});
+repair.hidden = true;
+const progressPanel = node("div", {
+  className: "camera-job-progress",
+  hidden: true,
+});
+const cancelJob = button(t("Cancel task", "取消任务"), async () => {
+  if (!selected || cancelJob.disabled) return;
+  const id = selected;
+  cancelJob.disabled = true;
+  try {
+    await api("jobs/" + id + "/cancel", { method: "POST" });
+    await refresh();
+  } catch (error) {
+    message(error.message, true);
+  } finally {
+    cancelJob.disabled = false;
+  }
+});
+cancelJob.hidden = true;
 const player = node("video", {
   controls: true,
   preload: "metadata",
@@ -187,13 +238,24 @@ const sequenceSeek = node("input", {
   "aria-label": t("Sequence frame", "序列帧"),
 });
 sequenceSeek.addEventListener("input", draw);
+const example = button(
+  t("Try the sample clip", "用示例片段试试"),
+  loadExample,
+  true,
+);
 const empty = node(
-  "p",
+  "div",
   { className: "camera-empty" },
-  t(
-    "Choose a video to view the original and its recovered camera motion.",
-    "选择视频后，可对照原片与反求的相机运动。",
+  node("strong", {}, t("See how the camera moved", "看看镜头是怎么移动的")),
+  node(
+    "p",
+    {},
+    t(
+      "Try a short synthetic orbit, or choose your own clip below.",
+      "从一段合成环绕镜头开始，也可以在下方选择自己的片段。",
+    ),
   ),
+  example,
 );
 const filename = node("strong");
 const timecode = node("small");
@@ -205,6 +267,33 @@ const perspective = trajectoryView(seekFrame);
 const plan = node("canvas", { className: "camera-plot", hidden: true });
 const show3d = button(t("3D view", "3D 视图"), () => showView(true));
 const showTop = button(t("Top view", "俯视图"), () => showView(false));
+const legend = node(
+  "details",
+  { className: "camera-view-legend" },
+  node("summary", {}, t("What is this?", "这是什么？")),
+  node(
+    "ul",
+    {},
+    node(
+      "li",
+      {},
+      t("△ Frustum · Direction the camera faces", "△ 视锥 · 镜头朝向"),
+    ),
+    node(
+      "li",
+      {},
+      t("● Orange marker · Subject’s pelvis origin", "● 橙点 · 人物根节点"),
+    ),
+    node(
+      "li",
+      {},
+      t(
+        "━ Cyan line · Camera path. Click a point to seek.",
+        "━ 青色线 · 相机路径，点击圆点可跳帧。",
+      ),
+    ),
+  ),
+);
 show3d.setAttribute("aria-pressed", "true");
 showTop.setAttribute("aria-pressed", "false");
 
@@ -212,6 +301,7 @@ function showView(is3d) {
   show3d.setAttribute("aria-pressed", String(is3d));
   showTop.setAttribute("aria-pressed", String(!is3d));
   perspective.element.hidden = !is3d;
+  legend.hidden = !is3d;
   plan.hidden = is3d;
   draw();
 }
@@ -231,8 +321,20 @@ const upload = node(
   "form",
   { className: "camera-upload" },
   field(t("Input", "输入格式"), sourceType),
-  videoField,
-  pngFields,
+  sourceHint,
+  node(
+    "div",
+    { className: "camera-drop" },
+    hint(
+      t(
+        "Drop a video or PNG frames with intrinsics here",
+        "可拖入视频，或同时拖入 PNG 帧和内参文件",
+      ),
+    ),
+    videoField,
+    pngFields,
+    fileInfo,
+  ),
   field(t("Subject height (m)", "主体身高（米）"), height),
   node(
     "label",
@@ -242,6 +344,19 @@ const upload = node(
   ),
   submit,
   submitAgent,
+);
+file.title = t(
+  "Choose a video, or drop it into the upload area",
+  "选择视频，或将视频拖到上传框",
+);
+height.title = t(
+  "Use the actual height to set metric scale",
+  "填写实际身高，用于估算米制尺度",
+);
+showTop.title = t("Switch to the overhead path", "从上方查看轨迹");
+show3d.title = t(
+  "Inspect position and camera orientation in 3D",
+  "检查三维位置和镜头朝向",
 );
 
 function card(title, ...children) {
@@ -288,6 +403,54 @@ const environmentCard = card(
   ),
 );
 
+const guideKey = "camera-trajectory.guide.dismissed";
+let guideDismissed = false;
+try {
+  guideDismissed = localStorage.getItem(guideKey) === "1";
+} catch {
+  /* Sandboxed storage. */
+}
+const guide = node(
+  "aside",
+  { className: "camera-guide", hidden: guideDismissed },
+  node(
+    "ol",
+    {},
+    node(
+      "li",
+      {},
+      node("strong", {}, t("Upload", "上传")),
+      t("Use a video or a calibrated sequence.", "选视频或带内参的 PNG 序列。"),
+    ),
+    node(
+      "li",
+      {},
+      node("strong", {}, t("Track", "反求")),
+      t(
+        "Enter the subject’s height and select Track.",
+        "填写人物身高，点击「反求轨迹」。",
+      ),
+    ),
+    node(
+      "li",
+      {},
+      node("strong", {}, t("Preview and export", "预览／导出")),
+      t(
+        "Check the synchronized view and download the result.",
+        "检查联动视图并下载轨迹。",
+      ),
+    ),
+  ),
+  button(t("Dismiss guide", "关闭引导"), () => {
+    guide.hidden = true;
+    try {
+      localStorage.setItem(guideKey, "1");
+    } catch {
+      /* Sandboxed storage. */
+    }
+  }),
+);
+
 document.body.append(
   node(
     "main",
@@ -296,13 +459,22 @@ document.body.append(
       "header",
       {},
       node("img", { src: "./icon.svg", alt: "" }),
-      node("h1", {}, title),
       node(
-        "span",
-        { className: "camera-header-message" },
-        t("Local CPU tracking", "本机 CPU 反求"),
+        "div",
+        { className: "camera-heading" },
+        node("h1", {}, title),
+        hint(
+          t(
+            "Three steps: Upload → Track → Preview or export",
+            "三步走：上传 → 反求 → 预览／导出",
+          ),
+        ),
       ),
+      button(t("Quick guide", "操作引导"), () => {
+        guide.hidden = false;
+      }),
     ),
+    guide,
     node(
       "div",
       { className: "content camera-grid" },
@@ -327,8 +499,15 @@ document.body.append(
             timecode,
           ),
         ),
+        card(
+          t("Analyze a clip", "分析片段"),
+          upload,
+          status,
+          repair,
+          progressPanel,
+          cancelJob,
+        ),
         environmentCard,
-        card(t("Analyze a clip", "分析片段"), upload, status),
         agentCard,
         card(t("History", "历史任务"), history),
       ),
@@ -338,6 +517,7 @@ document.body.append(
         card(
           t("Camera path", "相机轨迹"),
           node("div", { className: "camera-view-switch" }, show3d, showTop),
+          legend,
           perspective.element,
           plan,
           curves,
@@ -368,9 +548,225 @@ async function api(route, options) {
 }
 
 function message(value, error = false) {
-  status.textContent = errors[value] ?? value ?? "";
+  const environmentNeeded =
+    error &&
+    /executable_missing|ModuleNotFoundError|opencv_version|environment_/.test(
+      value,
+    );
+  const inputFailed =
+    error &&
+    /invalid_|file_too_large|unsupported_container|clip_too_long|select_video|no readable stream|Unreadable image/.test(
+      value,
+    );
+  const current =
+    errors[value] ??
+    (!error || !value
+      ? value
+      : environmentNeeded
+        ? t(
+            "The tracking tools could not start. Check Python, OpenCV or Blender below.",
+            "本机工具启动失败。请在下方检查 Python、OpenCV 或 Blender。",
+          )
+        : inputFailed
+          ? t(
+              "The clip could not be decoded. Re-encode it as MP4 or choose a matching PNG sequence.",
+              "片段无法解码。可转为 MP4，或换用尺寸匹配的 PNG 序列。",
+            )
+          : t(
+              "The task could not finish. Try a shorter clip, or use local tracking if an Agent task failed.",
+              "任务未能完成。可试较短的片段，或在 Agent 失败时改用本地反求。",
+            ));
+  if (status.textContent !== (current ?? ""))
+    status.textContent = current ?? "";
+  status.title = error ? String(value ?? "") : "";
   status.classList.toggle("error", error);
+  repair.hidden = !error || value === "queue_full" || value === "cannot_cancel";
+  repair.textContent = environmentNeeded
+    ? t("Open environment check", "前往环境自检")
+    : t("Back to input", "返回输入");
+  repair.onclick = () => {
+    const target = environmentNeeded ? environmentCard : upload;
+    target.scrollIntoView({ block: "nearest" });
+    (environmentNeeded ? checkEnvironment : sourceType).focus({
+      preventScroll: true,
+    });
+    if (environmentNeeded) void refreshEnvironment();
+  };
 }
+
+const stageNames = {
+  decode: t("Decode", "解码"),
+  foreground: t("Foreground", "前景"),
+  geometry: t("Geometry", "几何"),
+  temporal: t("Temporal fit", "时序"),
+  export: t("Export", "导出"),
+};
+let stageRevision = "";
+function renderProgress(job) {
+  const running =
+    job &&
+    (job.canCancel ||
+      ["queued", "tracking", "agent-running", "checking", "exporting"].includes(
+        job.status,
+      ) ||
+      job.blend === "queued");
+  progressPanel.hidden = !running;
+  cancelJob.hidden = !job?.canCancel;
+  if (!running) return;
+  const stages =
+    job.blend === "absent"
+      ? Object.keys(stageNames).slice(0, 4)
+      : Object.keys(stageNames);
+  const key = JSON.stringify([job.id, job.status, job.progress, stages]);
+  if (stageRevision === key) return;
+  stageRevision = key;
+  if (job.mode === "agent" && job.status !== "queued") {
+    progressPanel.textContent = t(
+      "Follow the tool events below. To stop a running Agent, open its host session.",
+      "下方显示工具事件。要停止运行中的 Agent，请打开宿主会话。",
+    );
+    return;
+  }
+  progressPanel.replaceChildren(
+    ...stages.map((stage) => {
+      const value = job.progress?.[stage];
+      const bar = node("progress", { max: 100 });
+      bar.setAttribute("aria-label", stageNames[stage]);
+      if (value !== null) bar.value = value ?? 0;
+      return node(
+        "div",
+        { className: "camera-progress-row" },
+        node("span", {}, stageNames[stage]),
+        bar,
+        node("span", {}, value == null ? "—" : `${value}%`),
+      );
+    }),
+  );
+}
+
+let fileRevision = 0;
+const sizeLabel = (bytes) => `${(bytes / 1048576).toFixed(2)} MiB`;
+function pickFiles(input, list) {
+  const transfer = new DataTransfer();
+  for (const item of list) transfer.items.add(item);
+  input.files = transfer.files;
+}
+async function updateFileInfo() {
+  const revision = ++fileRevision;
+  if (sourceType.value === "png") {
+    const frames = [...sequence.files];
+    const info = calibration.files[0];
+    fileInfo.textContent =
+      frames.length || info
+        ? [
+            t(`${frames.length} PNG frames`, `${frames.length} 张 PNG`),
+            sizeLabel(frames.reduce((sum, item) => sum + item.size, 0)),
+            info?.name ?? t("Add intrinsics.json", "请添加内参 JSON"),
+          ].join(" · ")
+        : "";
+    if (info)
+      try {
+        const { width, height, fps } = JSON.parse(await info.text());
+        if (
+          revision === fileRevision &&
+          [width, height, fps].every(Number.isFinite)
+        )
+          fileInfo.textContent += ` · ${width} × ${height} · ${fps} fps`;
+      } catch {
+        /* Upload validation reports invalid JSON. */
+      }
+    return;
+  }
+  const selectedFile = file.files[0];
+  fileInfo.textContent = selectedFile
+    ? `${selectedFile.name} · ${sizeLabel(selectedFile.size)}`
+    : "";
+  if (!selectedFile) return;
+  const media = document.createElement("video");
+  const url = URL.createObjectURL(selectedFile);
+  const cleanup = () => {
+    URL.revokeObjectURL(url);
+    media.removeAttribute("src");
+    media.load();
+  };
+  media.preload = "metadata";
+  media.addEventListener(
+    "loadedmetadata",
+    () => {
+      if (revision === fileRevision)
+        fileInfo.textContent +=
+          ` · ${media.videoWidth} × ${media.videoHeight}` +
+          (Number.isFinite(media.duration)
+            ? ` · ${media.duration.toFixed(1)} s`
+            : "");
+      cleanup();
+    },
+    { once: true },
+  );
+  media.addEventListener("error", cleanup, { once: true });
+  media.src = url;
+}
+
+async function loadExample() {
+  if (busy || example.disabled) return;
+  example.disabled = true;
+  try {
+    const response = await fetch("./example.mp4.b64");
+    if (!response.ok) throw new Error("example_missing");
+    const bytes = Uint8Array.from(atob(await response.text()), (char) =>
+      char.charCodeAt(0),
+    );
+    pickFiles(file, [
+      new File([bytes], "example-orbit.mp4", { type: "video/mp4" }),
+    ]);
+    sourceType.value = "video";
+    height.value = "1.65";
+    changeSource();
+    height.value = "1.65";
+    if (!submit.disabled) upload.requestSubmit(submit);
+    else message("executable_missing", true);
+  } catch {
+    message("example_missing", true);
+  } finally {
+    example.disabled = false;
+  }
+}
+
+for (const input of [file, sequence, calibration])
+  input.addEventListener("change", () => void updateFileInfo());
+const dropArea = upload.querySelector(".camera-drop");
+dropArea.addEventListener("dragover", (event) => {
+  event.preventDefault();
+  if (!busy) dropArea.classList.add("dragging");
+});
+dropArea.addEventListener("dragleave", (event) => {
+  if (!dropArea.contains(event.relatedTarget))
+    dropArea.classList.remove("dragging");
+});
+dropArea.addEventListener("drop", (event) => {
+  event.preventDefault();
+  dropArea.classList.remove("dragging");
+  if (busy) return;
+  const files = [...event.dataTransfer.files];
+  const frames = files.filter((item) => /\.png$/i.test(item.name));
+  const settings = files.filter((item) => /\.json$/i.test(item.name));
+  if (files.length === 1 && /\.(mp4|mov|webm)$/i.test(files[0].name)) {
+    pickFiles(file, files);
+    sourceType.value = "video";
+  } else if (
+    files.length === frames.length + settings.length &&
+    settings.length <= 1 &&
+    files.length
+  ) {
+    if (frames.length) pickFiles(sequence, frames);
+    if (settings.length) pickFiles(calibration, settings);
+    sourceType.value = "png";
+  } else {
+    return message("unsupported_container", true);
+  }
+  changeSource();
+  message("");
+});
 
 function syncUploadControls() {
   const disabled = busy || (!!runtime && !runtime.python.ready);
@@ -582,6 +978,7 @@ upload.addEventListener("submit", async (event) => {
       file.value = "";
     }
     jobs = [job, ...jobs.filter((other) => other.id !== job.id)];
+    void updateFileInfo();
     selected = job.id;
     render();
     await refresh();
@@ -756,6 +1153,8 @@ function render() {
       );
   }
   if (displayed !== (job?.id ?? null)) {
+    clearInterval(sequencePlayback);
+    sequencePlayback = undefined;
     displayed = job?.id ?? null;
     trajectory = null;
     loaded = null;
@@ -789,6 +1188,7 @@ function render() {
     metricsRevision = metricsKey;
     displayMetrics(job);
   }
+  renderProgress(job);
   renderAgent(job);
   if (job?.summary && loaded !== job.id) {
     loaded = job.id;
@@ -805,7 +1205,10 @@ function render() {
   }
 }
 
+let refreshing = false;
 async function refresh() {
+  if (refreshing) return;
+  refreshing = true;
   try {
     const response = await api("jobs");
     jobs = response.jobs;
@@ -814,11 +1217,9 @@ async function refresh() {
       selected = jobs[0]?.id ?? null;
     render();
   } catch {
-    if (!busy)
-      message(
-        t("Could not connect to the workbench.", "未能连接工作台。"),
-        true,
-      );
+    if (!busy) message("network", true);
+  } finally {
+    refreshing = false;
   }
 }
 
@@ -944,12 +1345,13 @@ function drawCurves(ctx, w, h, frames) {
   );
   const distances = frames.map(({ position }) => Math.hypot(...position));
   const gaps = frames.map((f, i) => i > 0 && f.shot !== frames[i - 1].shot);
-  for (const [data, color] of [
-    [elevations, "#65d5c0"],
-    [distances, "#efb776"],
+  for (const [data, color, dash] of [
+    [elevations, "#87e7d9", []],
+    [distances, "#ffd3a0", [5, 4]],
   ]) {
     const min = Math.min(...data);
     const max = Math.max(...data);
+    ctx.setLineDash(dash);
     line(
       ctx,
       data.map((d, i) => [
@@ -961,6 +1363,7 @@ function drawCurves(ctx, w, h, frames) {
       1.6,
     );
   }
+  ctx.setLineDash([]);
   return { elevations, distances };
 }
 
@@ -1083,8 +1486,50 @@ curves.addEventListener("pointerdown", (event) => {
 const observer = new ResizeObserver(draw);
 observer.observe(plan);
 observer.observe(curves);
+document.addEventListener("keydown", (event) => {
+  if (
+    !trajectory ||
+    event.defaultPrevented ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.target.closest?.(
+      "input,select,textarea,button,a,summary,[contenteditable]",
+    )
+  )
+    return;
+  const png = !sequenceSeek.hidden;
+  if (event.code === "Space") {
+    if (event.repeat) return;
+    if (png) {
+      if (sequencePlayback) {
+        clearInterval(sequencePlayback);
+        sequencePlayback = undefined;
+      } else {
+        if (Number(sequenceSeek.value) === trajectory.frames.length - 1)
+          seekFrame(0);
+        sequencePlayback = setInterval(() => {
+          seekFrame(Number(sequenceSeek.value) + 1);
+          if (Number(sequenceSeek.value) === trajectory.frames.length - 1) {
+            clearInterval(sequencePlayback);
+            sequencePlayback = undefined;
+          }
+        }, 1000 / trajectory.fps);
+      }
+    } else if (player.paused) void player.play().catch(() => {});
+    else player.pause();
+  } else if (["ArrowLeft", "ArrowRight"].includes(event.key)) {
+    const index = png
+      ? Number(sequenceSeek.value)
+      : Math.round(player.currentTime * trajectory.fps);
+    seekFrame(index + (event.key === "ArrowLeft" ? -1 : 1));
+  } else if (event.key.toLowerCase() === "r") perspective.reset();
+  else return;
+  event.preventDefault();
+});
+changeSource();
 void refreshEnvironment();
 await refresh();
 setInterval(() => {
   if (!document.hidden) void refresh();
-}, 1600);
+}, 600);

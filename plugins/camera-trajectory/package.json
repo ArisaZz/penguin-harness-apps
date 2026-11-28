@@ -24,7 +24,8 @@
     "workbenches/camera-trajectory/tools",
     "docs/evolution.json",
     "docs/film-preview.jpg",
-    "docs/trajectory-3d-*.png"
+    "docs/trajectory-3d-*.png",
+    "docs/workbench-*.png"
   ],
   "keywords": [
     "penguin-plugin",

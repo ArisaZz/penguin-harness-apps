@@ -347,7 +347,7 @@ export function trajectoryView(seek) {
     { className: "camera-3d-help" },
     t(
       "Drag to orbit · Wheel to zoom · Right or middle drag to pan · Double-click to reset · Click a point to seek",
-      "左键旋转 · 滚轮缩放 · 右键或中键平移 · 双击复位 · 点轨迹跳帧",
+      "左键旋转 · 滚轮缩放 · 右键或中键平移 · 空格播放 · ←／→ 逐帧 · R 复位",
     ),
   );
   const details = node(
@@ -380,7 +380,9 @@ export function trajectoryView(seek) {
       "div",
       { className: "camera-3d-caption" },
       frameText,
-      button(t("Reset view", "复位视角"), reset),
+      Object.assign(button(t("Reset view", "复位视角"), reset), {
+        title: t("Reset the view (R)", "复位视角（R）"),
+      }),
     ),
     details,
     describe,
@@ -602,6 +604,8 @@ export function trajectoryView(seek) {
   );
   display.addEventListener("keydown", (event) => {
     if (!view) return;
+    if (!event.shiftKey && ["ArrowLeft", "ArrowRight"].includes(event.key))
+      return;
     const offsets = {
       ArrowLeft: [-25, 0],
       ArrowRight: [25, 0],
@@ -619,5 +623,5 @@ export function trajectoryView(seek) {
     invalidate();
   });
   new ResizeObserver(schedule).observe(display);
-  return { element, setFrame };
+  return { element, setFrame, reset };
 }

@@ -59,6 +59,7 @@ type Status =
   | "checking"
   | "exporting"
   | "completed"
+  | "cancelled"
   | "failed";
 type BlendStatus = "available" | "queued" | "failed" | "absent";
 
@@ -92,9 +93,20 @@ interface Job {
   summary?: Summary;
   error?: string;
   blendError?: string;
+  canCancel?: boolean;
+  progress?: Progress;
 }
 
 type Work = { job: Job; exportOnly: boolean };
+const stages = [
+  "decode",
+  "foreground",
+  "geometry",
+  "temporal",
+  "export",
+] as const;
+type Stage = (typeof stages)[number];
+type Progress = Partial<Record<Stage, number | null>>;
 type Upload = {
   job: Job;
   intrinsics: Intrinsics;
@@ -236,7 +248,7 @@ function describe(reason: unknown) {
     .join("\n")
     .trim()
     .split("\n")
-    .filter((line) => line.trim())
+    .filter((line) => line.trim() && !line.startsWith("CAMERA_PROGRESS "))
     .at(-1);
   return (detail || reason.message).slice(0, 450);
 }
@@ -263,6 +275,8 @@ export default {
         let active = false;
         let disposed = false;
         let controller: AbortController | undefined;
+        let current: Work | undefined;
+        let progress: Progress = {};
 
         function jobDir(id: string) {
           return path.join(root, id);
@@ -284,21 +298,33 @@ export default {
               return;
             if (
               !owned.has(id) &&
-              !["completed", "failed"].includes(job.status)
+              !["completed", "failed", "cancelled"].includes(job.status)
             ) {
               return { ...job, status: "failed", error: "interrupted" };
             }
             if (!owned.has(id) && job.blend === "queued") {
               return { ...job, blend: "failed", blendError: "interrupted" };
             }
-            return job;
+            return {
+              ...job,
+              canCancel:
+                queue.some((work) => work.job.id === id) ||
+                (current?.job.id === id &&
+                  current.job.mode !== "agent" &&
+                  !controller?.signal.aborted),
+              ...(current?.job.id === id ? { progress } : {}),
+            };
           } catch {
             return;
           }
         }
 
-        async function command([program, ...args]: Command, cwd: string) {
-          return run(program, args, {
+        async function command(
+          [program, ...args]: Command,
+          cwd: string,
+          report = false,
+        ) {
+          const result = run(program, args, {
             cwd,
             env: environment,
             signal: controller?.signal,
@@ -306,6 +332,41 @@ export default {
             maxBuffer: 512 * 1024,
             encoding: "utf8",
           });
+          if (report)
+            for (const stream of [result.child.stderr, result.child.stdout]) {
+              let pending = "";
+              stream?.setEncoding("utf8").on("data", (chunk: string) => {
+                const lines = (pending + chunk).split("\n");
+                pending = lines.pop()!.slice(-4096);
+                for (const line of lines) {
+                  if (!line.startsWith("CAMERA_PROGRESS ")) continue;
+                  try {
+                    const { phase, percent } = JSON.parse(line.slice(16)) as {
+                      phase: Stage;
+                      percent: number | null;
+                    };
+                    if (
+                      stages.includes(phase) &&
+                      (percent === null ||
+                        (Number.isInteger(percent) &&
+                          percent >= 0 &&
+                          percent <= 100))
+                    )
+                      progress[phase] = percent;
+                  } catch {
+                    /* Ignore incomplete or unrelated process output. */
+                  }
+                }
+              });
+            }
+          return result;
+        }
+
+        function cancelled() {
+          return (
+            controller?.signal.reason instanceof Error &&
+            controller.signal.reason.message === "job_cancelled"
+          );
         }
 
         function trackCommand(python: string, job: Job, dir: string): Command {
@@ -327,6 +388,7 @@ export default {
             String(job.height),
             "--max-frames",
             String(maxFrames + 1),
+            ...(job.mode !== "agent" ? ["--progress"] : []),
             "--out",
             path.join(dir, "trajectory.json"),
           ];
@@ -341,7 +403,7 @@ export default {
           ];
         }
 
-        function blendCommand(dir: string): Command {
+        function blendCommand(dir: string, progress = false): Command {
           return [
             runtime.blender(),
             "-b",
@@ -356,6 +418,7 @@ export default {
             path.join(dir, "trajectory.json"),
             "--blend",
             path.join(dir, "camera.blend"),
+            ...(progress ? ["--progress"] : []),
           ];
         }
 
@@ -449,12 +512,15 @@ export default {
                 true,
                 controller!.signal,
               );
-            else await command(blendCommand(dir), dir);
+            else {
+              progress.export = 0;
+              await command(blendCommand(dir, true), dir, true);
+            }
             await localArtifact(path.join(dir, "camera.blend"));
             job.blend = "available";
           } catch (error) {
             job.blend = "failed";
-            job.blendError = describe(error);
+            job.blendError = cancelled() ? "job_cancelled" : describe(error);
           }
           await save(job);
           if (job.mode === "agent")
@@ -477,7 +543,8 @@ export default {
             const trajectory = path.join(dir, "trajectory.json");
             if (useAgent)
               await agentCommand(job, dir, python, false, controller!.signal);
-            else await command(trackCommand(python, job, dir), dir);
+            else await command(trackCommand(python, job, dir), dir, true);
+            controller!.signal.throwIfAborted();
             await localArtifact(trajectory);
             job.status = "checking";
             await save(job);
@@ -506,8 +573,8 @@ export default {
             }
             job.status = "completed";
           } catch (error) {
-            job.status = "failed";
-            job.error = describe(error);
+            job.status = cancelled() ? "cancelled" : "failed";
+            job.error = cancelled() ? "job_cancelled" : describe(error);
             if (job.blend === "queued") {
               job.blend = "failed";
               job.blendError = job.error;
@@ -531,6 +598,8 @@ export default {
           try {
             while (queue.length && !disposed) {
               const next = queue.shift()!;
+              current = next;
+              progress = {};
               controller = new AbortController();
               try {
                 await runJob(next);
@@ -540,6 +609,7 @@ export default {
                 owned.delete(next.job.id);
                 agentFeeds.delete(next.job.id);
                 controller = undefined;
+                current = undefined;
               }
             }
           } finally {
@@ -800,6 +870,35 @@ export default {
           if (!job || !request.path.startsWith("/jobs/"))
             return { status: 404, body: { error: "unknown_job" } };
           const dir = jobDir(id);
+          if (artifact === "cancel" && request.method === "POST") {
+            const index = queue.findIndex((work) => work.job.id === id);
+            if (index >= 0) {
+              const [work] = queue.splice(index, 1);
+              if (!work.exportOnly) {
+                work.job.status = "cancelled";
+                work.job.error = "job_cancelled";
+              }
+              if (work.job.blend === "queued") {
+                work.job.blend = "failed";
+                work.job.blendError = "job_cancelled";
+              }
+              try {
+                await save(work.job);
+              } finally {
+                owned.delete(id);
+                agentFeeds.delete(id);
+              }
+            } else if (
+              current?.job.id === id &&
+              current.job.mode !== "agent" &&
+              controller
+            ) {
+              controller.abort(new Error("job_cancelled"));
+            } else {
+              return { status: 409, body: { error: "cannot_cancel" } };
+            }
+            return { status: 202, body: { cancelled: true } };
+          }
           if (artifact === "blend" && request.method === "POST") {
             if (!(await runtime.checkBlender()).version)
               return { status: 409, body: { error: "executable_missing" } };

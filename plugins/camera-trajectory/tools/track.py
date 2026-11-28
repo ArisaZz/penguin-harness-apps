@@ -23,6 +23,7 @@ from pose_crop import REFERENCE_HEIGHT
 from silhouette import silhouette_anchor
 from subject_pose import SubjectPose
 from temporal import stabilize
+import progress
 
 cv2.setNumThreads(1)
 cv2.ocl.setUseOpenCL(False)
@@ -62,10 +63,12 @@ def rotate(vector):
 
 def image_reader(directory):
     paths = sorted(p for p in Path(directory).iterdir() if p.suffix.lower() in (".png",".jpg",".jpeg"))
-    for path in paths:
+    progress.frame_count(len(paths))
+    for index,path in enumerate(paths,1):
         frame = cv2.imread(str(path))
         if frame is None:
             raise ValueError(f"Unreadable image: {path.name}")
+        progress.frames("decode",index)
         yield frame
 
 
@@ -80,13 +83,17 @@ def video_open(path):
     if not capture.isOpened() or min(w,h,fps) <= 0:
         capture.release()
         raise ValueError("Video has no readable stream")
+    progress.frame_count(max(0,round(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)))
 
     def frames():
+        count = 0
         try:
             while True:
                 ok, frame = capture.read()
                 if not ok:
                     break
+                count += 1
+                progress.frames("decode",count)
                 yield frame
         finally:
             capture.release()
@@ -256,6 +263,7 @@ def track(images, intrinsics, variant=DEFAULT_IMAGE_VARIANT, subject_height=None
             box, observed = recent[0], False
         if box is None:
             box = previous_box if previous_box is not None else np.array([.40*target[0],.37*target[1],.2*target[0],.52*target[1]])
+        progress.frames("foreground",index+1)
         mask = background_mask(gray,box)
         measurement = None
         ground_translation = None
@@ -321,8 +329,10 @@ def track(images, intrinsics, variant=DEFAULT_IMAGE_VARIANT, subject_height=None
                                      **({"plane_translation_over_height":ground_translation} if measure_translation else {})}})
         times.append((process_time_ns()-start)/1e6)
         wall.append((perf_counter_ns()-elapsed)/1e6)
+        progress.frames("geometry",index+1)
     if len(frames)<2:
         raise ValueError("Video or image sequence needs at least two frames")
+    progress.tracking_finished()
     if use_smoothing:
         start,elapsed = process_time_ns(),perf_counter_ns()
         breaks = [0] + [i for i in range(1,len(frames)) if frames[i]["shot"]!=frames[i-1]["shot"]] + [len(frames)]
@@ -359,7 +369,10 @@ def main():
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--variant",choices=("baseline","ground","silhouette","smooth","axes","pose","axes-pose","movie","movie-generic","movie-dense",*PRECISION_VARIANTS))
     p.add_argument("--max-frames",type=int)
+    p.add_argument("--progress",action="store_true",help="Emit workbench stage progress to stderr")
     args = p.parse_args()
+    if args.progress:
+        progress.enable(args.max_frames)
     if args.images:
         if not args.intrinsics:
             p.error("--images requires --intrinsics")
@@ -378,6 +391,7 @@ def main():
     temporary = args.out.with_name(args.out.name+".part")
     temporary.write_text(json.dumps(result,ensure_ascii=False,allow_nan=False)+"\n")
     temporary.replace(args.out)
+    progress.emit("temporal",100)
     print(json.dumps(result["diagnostics"],ensure_ascii=False))
 
 

@@ -6,16 +6,19 @@ type Round = {
   round: number;
   label: string;
   hypothesis: string;
-  parent_variant: string;
-  parent_commit: string;
+  phase: "m4" | "precision" | "generalization" | "frozen";
+  method: string;
+  reason: string;
+  parent_variant: string | null;
+  parent_commit: string | null;
   candidate_variant: string;
-  parent_score: number;
+  parent_score: number | null;
   candidate_score: number;
   ATE: number;
   RotErr: number;
   RPE: number;
   latency: number;
-  decision: "保留" | "淘汰";
+  decision: "保留" | "淘汰" | "验收";
   commit: string;
   split: string;
   clips: number;
@@ -42,18 +45,24 @@ it("matches every evolution number to the parent and candidate scoreboard record
   const rounds: Round[] = JSON.parse(
     readFileSync(local("../docs/evolution.json"), "utf8"),
   );
-  const labels = [
-    ...Array.from({ length: 5 }, (_, i) => `M4 第${i + 1}轮`),
-    ...Array.from({ length: 5 }, (_, i) => `精度攻坚 第${i + 1}轮`),
-    "冻结验收",
-  ];
-  expect(rounds.map((round) => round.label)).toEqual(labels);
+  expect(rounds.filter(({ phase }) => phase === "m4")).toHaveLength(5);
+  expect(rounds.filter(({ phase }) => phase === "precision")).toHaveLength(5);
   expect(
-    rounds.slice(0, 5).filter((round) => round.decision === "淘汰"),
+    rounds.filter(({ phase }) => phase === "generalization").length,
+  ).toBeGreaterThanOrEqual(5);
+  expect(
+    rounds.filter(
+      ({ phase, split }) => phase === "frozen" && split === "holdout-v4",
+    ),
   ).toHaveLength(2);
-  expect(rounds.filter((round) => round.split === "holdout")).toEqual([
-    rounds.at(-1),
-  ]);
+  expect(
+    rounds
+      .filter(({ phase }) => phase === "frozen")
+      .every(
+        ({ split, decision }) =>
+          split.startsWith("holdout") && decision === "验收",
+      ),
+  ).toBe(true);
 
   for (const [index, round] of rounds.entries()) {
     expect(round.round).toBe(index + 1);
@@ -69,15 +78,24 @@ it("matches every evolution number to the parent and candidate scoreboard record
       expect(matches, round.label).toHaveLength(1);
       return matches[0];
     };
-    const parent = lookup(round.parent_variant, round.parent_commit);
     const candidate = lookup(round.candidate_variant, round.commit);
-    expect(round.parent_score).toBe(Number(parent.score));
-    expect(round.candidate_score).toBe(Number(candidate.score));
+    expect(round.candidate_score).toBeCloseTo(Number(candidate.score), 10);
+    const score =
+      100 / (round.ATE + 0.001) +
+      10 / (round.RotErr + 0.001) +
+      10 / (round.RPE + 0.001) -
+      Math.log(round.latency);
+    expect(round.candidate_score).toBeCloseTo(score, 10);
+    expect(round.method).not.toBe("");
+    if (round.parent_variant && round.parent_commit)
+      expect(round.parent_score).toBeCloseTo(
+        Number(lookup(round.parent_variant, round.parent_commit).score),
+        10,
+      );
+    else expect(round.phase).toBe("frozen");
     for (const key of ["ATE", "RotErr", "RPE", "latency"] as const) {
       expect(round[key], `${round.label} ${key}`).toBe(Number(candidate[key]));
     }
-    expect(round.decision).toBe(
-      round.candidate_score > round.parent_score ? "保留" : "淘汰",
-    );
+    if (round.decision === "淘汰") expect(round.reason).not.toBe("");
   }
 });

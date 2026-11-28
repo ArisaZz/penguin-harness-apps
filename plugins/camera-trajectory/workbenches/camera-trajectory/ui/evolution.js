@@ -1,164 +1,207 @@
 import { node, t } from "./desk-kit.js";
 
-const ink = "#b9cad2";
-const grid = "#33464e";
-const frozen = "#efb776";
-const fixed = (value) => value.toFixed(2);
+const fixed = (value, digits = 2) => value.toFixed(digits);
+const phases = {
+  m4: t("M4 · Synthetic", "M4 · 合成五轮"),
+  precision: t("Precision", "精度攻坚"),
+  generalization: t("Generalization", "泛化攻坚"),
+  frozen: t("Frozen acceptance", "冻结验收"),
+};
+const methods = {
+  地面单应: "Floor homography",
+  轮廓尺度: "Silhouette scale",
+  时序平滑: "Temporal fit",
+  消失方向: "Vanishing axes",
+  稀疏姿态: "Sparse pose",
+  骨盆航向: "Pelvis heading",
+  航向投票: "Heading voting",
+  随机视角: "Randomized views",
+  足部接触: "Foot contact",
+  背景残差: "Background residual",
+  独立平移: "Independent translation",
+  多帧遮挡确认: "Occlusion confirmation",
+  五帧航向: "Five-frame heading",
+  重拟合平移头: "Translation refit",
+  遮挡双端桥接: "Occlusion bridge",
+  早期正式入口: "Early calibrated",
+  "v4 正式入口": "v4 calibrated",
+  "v4 视频入口": "v4 video",
+  "v5 正式入口": "v5 calibrated",
+  "v5 视频入口": "v5 video",
+};
+const method = (row) => t(methods[row.method] ?? row.method, row.method);
+const svg = (tag, props, ...children) => {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(props)) el.setAttribute(key, value);
+  el.append(...children);
+  return el;
+};
+const statusOf = (row) =>
+  row.phase === "frozen"
+    ? "holdout"
+    : row.decision === "淘汰"
+      ? "rejected"
+      : "kept";
 
-function logTicks(values) {
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const ticks = [];
-  for (
-    let place = Math.floor(Math.log10(min));
-    place <= Math.ceil(Math.log10(max));
-    place++
-  ) {
-    ticks.push(...[1, 2, 5].map((n) => n * 10 ** place));
-  }
-  const start = ticks.findLastIndex((tick) => tick <= min);
-  return ticks.slice(
-    start,
-    Math.max(
-      start + 1,
-      ticks.findIndex((tick) => tick >= max),
-    ) + 1,
-  );
+function describe(row) {
+  return [
+    method(row),
+    row.hypothesis,
+    row.reason,
+    "ATE " +
+      fixed(row.ATE) +
+      " cm · RotErr " +
+      fixed(row.RotErr) +
+      "° · RPE " +
+      fixed(row.RPE),
+    fixed(row.latency) + " ms · Score " + fixed(row.candidate_score, 3),
+    row.split + " · " + row.commit,
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
-function drawEvolution(canvas, rows) {
-  const width = canvas.clientWidth;
-  const height = canvas.clientHeight;
-  if (!width || !height) return;
-  const scale = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.round(width * scale);
-  canvas.height = Math.round(height * scale);
-  const plot = canvas.getContext("2d");
-  plot.setTransform(scale, 0, 0, scale, 0, 0);
-  plot.font = "12px system-ui";
-  plot.lineWidth = 1;
-  const left = 52;
-  const right = width - 51;
-  const x = (i) => left + ((right - left) * i) / (rows.length - 1);
-  const panel = (height - 72) / 2;
-
-  function stroke(x1, y1, x2, y2, color) {
-    plot.strokeStyle = color;
-    plot.beginPath();
-    plot.moveTo(x1, y1);
-    plot.lineTo(x2, y2);
-    plot.stroke();
-  }
-
-  for (const [key, title, color, transform, ticks, top] of [
-    [
-      "ATE",
-      t("ATE (cm, log)", "ATE（cm，对数轴）"),
-      "#65d5c0",
-      Math.log10,
-      logTicks(rows.map((row) => row.ATE)),
-      25,
-    ],
-    [
-      "RotErr",
-      "RotErr (°)",
-      "#9caafa",
-      (value) => value,
-      Array.from(
-        {
-          length:
-            1 + Math.ceil(Math.max(...rows.map((row) => row.RotErr)) / 10),
-        },
-        (_, i) => i * 10,
+function scoreChart(rows, detail) {
+  const width = Math.max(910, rows.length * 56);
+  const height = 313;
+  const left = 53;
+  const top = 38;
+  const bottom = 208;
+  const step = (width - left - 45) / rows.length;
+  const x = (i) => left + (i + 0.5) * step;
+  const values = rows.map((row) => row.candidate_score);
+  const spread = Math.max(...values) - Math.min(...values);
+  const tick = spread > 12 ? 5 : spread > 6 ? 2 : 1;
+  const low = Math.floor(Math.min(0, ...values) / tick) * tick;
+  const high = Math.ceil(Math.max(...values) / tick) * tick;
+  const y = (value) =>
+    bottom - ((value - low) / (high - low || 1)) * (bottom - top);
+  const chart = svg("svg", {
+    viewBox: [0, 0, width, height].join(" "),
+    width,
+    height,
+    class: "evolution-chart",
+    role: "group",
+    "aria-label": t("Unified score by round", "各轮统一分数"),
+  });
+  chart.append(
+    svg("text", { x: left, y: 17, class: "evolution-chart-title" }, "Score"),
+  );
+  for (let i = 0; i < rows.length;) {
+    const first = i;
+    const phase = rows[i].phase;
+    while (i < rows.length && rows[i].phase === phase) i++;
+    chart.append(
+      svg("rect", {
+        x: x(first) - step / 2,
+        y: 25,
+        width: step * (i - first),
+        height: bottom - 25,
+        class: "evolution-band",
+      }),
+    );
+    chart.append(
+      svg("line", {
+        x1: x(first) - step / 2,
+        x2: x(first) - step / 2,
+        y1: 25,
+        y2: bottom,
+        class: "evolution-divider",
+      }),
+    );
+    chart.append(
+      svg(
+        "text",
+        { x: (x(first) + x(i - 1)) / 2, y: 34, "text-anchor": "middle" },
+        phases[phase],
       ),
-      47 + panel,
-    ],
-  ]) {
-    const low = transform(ticks[0]);
-    const span = transform(ticks.at(-1)) - low;
-    const y = (value) => top + panel * (1 - (transform(value) - low) / span);
-    plot.textAlign = "left";
-    plot.fillStyle = color;
-    plot.fillText(title, 10, top - 8);
-    for (const tick of ticks) {
-      stroke(left, y(tick), right, y(tick), grid);
-      plot.textAlign = "right";
-      plot.fillStyle = ink;
-      plot.fillText(String(tick), left - 8, y(tick) + 4);
-    }
-    for (const [i, row] of rows.entries()) {
-      const previous = rows[i - 1];
-      if (previous?.split === row.split) {
-        stroke(x(i - 1), y(previous[key]), x(i), y(row[key]), color);
-      }
-      plot.beginPath();
-      plot.fillStyle = row.split === "holdout" ? frozen : color;
-      if (row.split === "holdout") {
-        const cx = x(i);
-        const cy = y(row[key]);
-        plot.moveTo(cx, cy - 5);
-        plot.lineTo(cx + 5, cy);
-        plot.lineTo(cx, cy + 5);
-        plot.lineTo(cx - 5, cy);
-        plot.closePath();
-        plot.fill();
-      } else {
-        plot.arc(x(i), y(row[key]), 3.5, 0, 2 * Math.PI);
-        plot.strokeStyle = color;
-        if (row.decision === "淘汰") {
-          plot.fillStyle = "#101a20";
-          plot.fill();
-          plot.stroke();
-        } else {
-          plot.fill();
-        }
-      }
-    }
+    );
   }
-
-  plot.textAlign = "center";
-  plot.fillStyle = ink;
-  plot.fillText("M4", (x(0) + x(4)) / 2, height - 3);
-  plot.fillText(t("Precision", "精度攻坚"), (x(5) + x(9)) / 2, height - 3);
-  plot.fillStyle = frozen;
-  plot.fillText(t("Holdout", "冻结验收"), x(10), height - 3);
+  for (let mark = low; mark <= high; mark += tick) {
+    chart.append(
+      svg("line", {
+        x1: left,
+        x2: width - 45,
+        y1: y(mark),
+        y2: y(mark),
+        class: "evolution-grid",
+      }),
+    );
+    chart.append(
+      svg(
+        "text",
+        { x: left - 8, y: y(mark) + 4, "text-anchor": "end" },
+        String(mark),
+      ),
+    );
+  }
+  const points = rows.map((row, i) => ({
+    row,
+    x: x(i),
+    y: y(row.candidate_score),
+  }));
+  for (const status of ["kept", "holdout"]) {
+    const selected = points.filter(({ row }) => statusOf(row) === status);
+    chart.append(
+      svg("polyline", {
+        points: selected.map((p) => p.x + "," + p.y).join(" "),
+        class: "evolution-curve " + status,
+      }),
+    );
+  }
+  for (const { row, x: cx, y: cy } of points) {
+    const status = statusOf(row);
+    const group = svg(
+      "g",
+      {
+        class: "evolution-point " + status,
+        tabindex: 0,
+        role: "img",
+        "aria-label": describe(row),
+      },
+      svg("title", {}, describe(row)),
+      svg("circle", { cx, cy, r: 13, class: "evolution-hit" }),
+      status === "holdout"
+        ? svg("path", {
+            d: "M " + cx + " " + (cy - 6) + " l 6 6 -6 6 -6 -6 Z",
+            class: "evolution-marker",
+          })
+        : svg("circle", {
+            cx,
+            cy,
+            r: status === "kept" ? 5 : 4,
+            class: "evolution-marker",
+          }),
+      svg(
+        "text",
+        {
+          x: cx,
+          y: bottom + 16,
+          transform: "rotate(52 " + cx + " " + (bottom + 16) + ")",
+          class: "evolution-method",
+        },
+        method(row),
+      ),
+    );
+    for (const event of ["pointerenter", "focus", "click"])
+      group.addEventListener(event, () => {
+        detail.textContent = describe(row);
+      });
+    chart.append(group);
+  }
+  return node("div", { className: "evolution-scroll" }, chart);
 }
 
 function roundTable(rows) {
-  const labels = [
-    t("Round", "轮次"),
-    t("Hypothesis", "假设"),
+  const headings = [
+    t("Method", "方法"),
     "ATE (cm)",
     "RotErr (°)",
-    t("ms/frame", "ms/帧"),
-    t("Score", "分数"),
+    "RPE",
+    "ms",
+    "Score",
     t("Decision", "取舍"),
-  ];
-  const headings = labels.map((label) => node("th", { scope: "col" }, label));
-  const entries = rows.map((row) =>
-    node(
-      "tr",
-      {
-        className:
-          row.split === "holdout"
-            ? "evolution-frozen"
-            : row.decision === "淘汰"
-              ? "evolution-rejected"
-              : "",
-      },
-      node("th", { scope: "row" }, row.label),
-      node("td", {}, row.hypothesis),
-      ...[row.ATE, row.RotErr, row.latency].map((value) =>
-        node("td", {}, fixed(value)),
-      ),
-      node(
-        "td",
-        {},
-        row.parent_score.toFixed(3) + " → " + row.candidate_score.toFixed(3),
-      ),
-      node("td", {}, row.decision),
-    ),
-  );
+  ].map((label) => node("th", { scope: "col" }, label));
   return node(
     "div",
     { className: "evolution-table" },
@@ -166,61 +209,112 @@ function roundTable(rows) {
       "table",
       {},
       node("thead", {}, node("tr", {}, headings)),
-      node("tbody", {}, entries),
+      node(
+        "tbody",
+        {},
+        rows.map((row) =>
+          node(
+            "tr",
+            { className: "evolution-" + statusOf(row) },
+            node("th", { scope: "row", title: describe(row) }, method(row)),
+            ...[row.ATE, row.RotErr, row.RPE, row.latency].map((n) =>
+              node("td", {}, fixed(n)),
+            ),
+            node(
+              "td",
+              {},
+              (row.parent_score == null
+                ? ""
+                : fixed(row.parent_score, 3) + " → ") +
+                fixed(row.candidate_score, 3),
+            ),
+            node(
+              "td",
+              {},
+              row.decision + (row.reason ? " · " + row.reason : ""),
+            ),
+          ),
+        ),
+      ),
     ),
   );
 }
 
 export function evolutionPanel() {
-  const caption = node(
-    "p",
-    { className: "hint" },
-    t(
-      "Each round sets or expands its evaluation set first, then changes the algorithm and compares scores. Precision rounds share a fixed fold. The holdout is evaluated once after freezing.",
-      "每轮先确定评测集，按需扩充或更换，再改算法、跑分择优。精度攻坚使用固定验证折，留出集在候选冻结后只验收一次。",
-    ),
+  const body = node(
+    "div",
+    { className: "evolution-content" },
+    hintText(t("Loading optimization history…", "正在读取优化记录…")),
   );
-  const body = node("div", { className: "evolution-content" });
   const panel = node(
-    "details",
+    "section",
     { className: "camera-card camera-evolution" },
-    node("summary", {}, t("Optimization history", "优化记录")),
-    caption,
+    node("h2", {}, t("Optimization history", "优化记录")),
     body,
   );
-  let loading = false;
-  panel.addEventListener("toggle", async () => {
-    if (!panel.open || loading) return;
-    loading = true;
-    body.textContent = t("Loading optimization history…", "正在读取优化记录…");
-    try {
-      const response = await fetch("./evolution.json");
+  void fetch("./evolution.json")
+    .then(async (response) => {
       if (!response.ok) throw new Error("evolution_missing");
       const rows = await response.json();
-      const canvas = node("canvas", { className: "evolution-plot" });
-      canvas.setAttribute(
-        "aria-label",
-        t("ATE and rotation error by round", "各轮 ATE 和旋转误差"),
+      const detail = node(
+        "p",
+        { className: "evolution-detail", role: "status" },
+        t(
+          "Focus or hover on a point for its measurements and commit.",
+          "悬停或聚焦圆点可查看指标、假设与提交。",
+        ),
       );
-      const holdout = rows.at(-1);
       body.replaceChildren(
-        canvas,
         node(
           "p",
           { className: "hint" },
-          `${t("Frozen holdout", "冻结验收")} · ATE ${fixed(holdout.ATE)} cm · RotErr ${fixed(holdout.RotErr)}° · ${fixed(holdout.latency)} ${t("ms/frame", "ms/帧")}`,
+          t(
+            "Clips and folds can differ by phase. Scores from different splits are shown for context.",
+            "各阶段的片段和评测折可能不同，跨折分数用于回顾过程。",
+          ),
         ),
-        roundTable(rows),
+        node(
+          "p",
+          { className: "evolution-key" },
+          node(
+            "span",
+            { className: "evolution-key-kept" },
+            t("● Kept · train", "● 保留 · 训练"),
+          ),
+          node("span", {}, t("○ Discarded", "○ 淘汰")),
+          node(
+            "span",
+            { className: "evolution-key-holdout" },
+            t("◆ Frozen · holdout", "◆ 冻结 · 留出"),
+          ),
+        ),
+        scoreChart(rows, detail),
+        detail,
+        node(
+          "p",
+          { className: "hint" },
+          rows
+            .filter((r) => r.decision === "淘汰")
+            .map((r) => method(r) + " · " + r.reason)
+            .join(" ／ "),
+        ),
+        node(
+          "details",
+          {},
+          node("summary", {}, t("Round measurements", "逐轮指标")),
+          roundTable(rows),
+        ),
       );
-      new ResizeObserver(() => drawEvolution(canvas, rows)).observe(canvas);
-      drawEvolution(canvas, rows);
-    } catch {
+    })
+    .catch(() => {
       body.textContent = t(
-        "Could not load optimization history. Reopen to retry.",
-        "无法读取优化记录，重新展开可重试。",
+        "Could not load optimization history.",
+        "无法读取优化记录。",
       );
-      loading = false;
-    }
-  });
+    });
   return panel;
+}
+
+function hintText(text) {
+  return node("p", { className: "hint" }, text);
 }

@@ -145,7 +145,12 @@ def stage(h,profile):
         poly.material_index = (poly.index + poly.index//26)%2
 
 
-def build(payload,profile):
+def report_export(enabled,percent):
+    if enabled:
+        print("CAMERA_PROGRESS " + json.dumps({"phase":"export","percent":percent}),flush=True)
+
+
+def build(payload,profile,progress=False):
     if payload.get("coordinate_system")!="blender_z_up_camera_to_subject_root_quaternion_wxyz":
         raise ValueError("Unsupported trajectory convention")
     frames = payload["frames"]
@@ -174,7 +179,8 @@ def build(payload,profile):
     data.clip_start = .025
     data.clip_end = 1000
     previous = -1
-    for f in frames:
+    last_percent = -1
+    for index,f in enumerate(frames):
         at = int(f["frame"])
         q = Quaternion(f["quaternion"])
         xyz = f["position"]
@@ -185,6 +191,10 @@ def build(payload,profile):
         camera.keyframe_insert(data_path="location",frame=at)
         camera.keyframe_insert(data_path="rotation_quaternion",frame=at)
         previous = at
+        percent = index*18//len(frames)*5
+        if percent != last_percent:
+            report_export(progress,percent)
+            last_percent = percent
     animation = camera.animation_data
     slot = animation.action_slot if bpy.app.version >= SLOTTED_ACTION_VERSION else None
     for fcurve in action_fcurves(animation.action, slot=slot):
@@ -219,14 +229,16 @@ def main():
     p.add_argument("--end",type=int)
     p.add_argument("--step",type=int,default=1)
     p.add_argument("--render-width",type=int,default=480)
+    p.add_argument("--progress",action="store_true")
     args = p.parse_args(sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else [])
     payload = json.loads(args.trajectory.read_text())
     if bpy.app.background:
         bpy.ops.wm.read_factory_settings(use_empty=True)
-    scene = build(payload,args.proxy)
+    scene = build(payload,args.proxy,args.progress)
     if args.blend:
         args.blend.parent.mkdir(parents=True,exist_ok=True)
         bpy.ops.wm.save_as_mainfile(filepath=str(args.blend.resolve()))
+        report_export(args.progress,100)
     if args.render_dir:
         args.render_dir.mkdir(parents=True,exist_ok=True)
         scene.render.resolution_percentage = min(100,max(1,round(100*args.render_width/scene.render.resolution_x)))

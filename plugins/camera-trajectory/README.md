@@ -14,7 +14,13 @@ Open Camera Trajectory in App Center and choose a video or a PNG sequence. MP4, 
 
 Review the video or use the sequence scrubber, then check the top view, elevation curve and diagnostics after tracking. Download the generated `.blend`, or save the JSON and Blender script side by side and run the script in Blender’s Scripting workspace.
 
-Expand **Optimization history** to view each round's hypothesis, score, decision, and the frozen holdout result. [Round data](docs/evolution.json)
+**Optimization history** shows one score chart by default. Hover or focus a point to see its hypothesis, metrics, and commit. [Round data](docs/evolution.json)
+
+### Get started
+
+Try the bundled synthetic orbit from the empty state. Drop a video, or PNG frames and intrinsics, into the upload area to see file details. Reopen the three-step guide from the header. Local jobs show decoding, foreground, geometry and temporal progress, plus export when requested. Cancel a running local job in the workbench. Stop an active Agent session from the host. Open the 3D legend for the frustum and path. Use Space to play or pause, the left and right arrows to step, and R to reset the view.
+
+[First launch](docs/workbench-onboarding.png) · [Dark preview](docs/workbench-dark.png) · [Unified score curve](docs/workbench-score.png)
 
 ### Explore the 3D path
 
