@@ -5,40 +5,77 @@ export function worldPreview(data) {
   if (!world?.camera_positions || world.status === "unobservable") return null;
   const pathLength = (points) =>
     points
-      .slice(1)
+      ?.slice(1)
       .reduce(
         (total, point, i) =>
-          total + Math.hypot(...point.map((v, j) => v - points[i][j])),
+          total +
+          (point && points[i]
+            ? Math.hypot(...point.map((v, j) => v - points[i][j]))
+            : 0),
         0,
       );
   const { diagnostics: d } = world;
   const cameraTravel =
-    d.integrated_camera_travel_m ?? pathLength(world.camera_positions);
+    d.integrated_camera_travel ??
+    d.integrated_camera_travel_m ??
+    pathLength(world.camera_positions);
   const subjectTravel =
-    d.integrated_subject_travel_m ?? pathLength(world.subject_positions);
-  const net = (points) =>
-    Math.hypot(...points.at(-1).map((v, j) => v - points[0][j]));
+    d.integrated_subject_travel ??
+    d.integrated_subject_travel_m ??
+    pathLength(world.subject_positions);
+  const net = (points) => {
+    const known = points?.filter(Boolean);
+    return known?.length
+      ? Math.hypot(...known.at(-1).map((v, j) => v - known[0][j]))
+      : null;
+  };
   return {
     frames: data.frames.map((frame, i) => ({
       frame: frame.frame,
       shot: frame.shot,
       position: world.camera_positions[i],
       quaternion: world.camera_quaternions[i],
-      subjectPosition: world.subject_positions[i],
+      subjectPosition: world.subject_positions?.[i],
     })),
     isWorld: true,
+    hasSubject: Boolean(world.subject_positions),
+    relativeScale: world.unit === "relative",
+    lengthUnit:
+      world.unit === "relative" ? t("relative units", "相对单位") : "m",
     cameraTravel,
     subjectTravel,
-    cameraNet: d.camera_net_displacement_m ?? net(world.camera_positions),
-    subjectNet: d.subject_net_displacement_m ?? net(world.subject_positions),
+    cameraNet:
+      d.camera_net_displacement ??
+      d.camera_net_displacement_m ??
+      net(world.camera_positions),
+    subjectNet:
+      d.subject_net_displacement ??
+      d.subject_net_displacement_m ??
+      net(world.subject_positions),
     jumps: (world.diagnostics.world_jumps ?? []).concat(
       world.diagnostics.world_subject_jumps ?? [],
     ),
-    ground: -0.53 * data.subject_height_m,
+    ground:
+      world.unit === "relative" || !world.subject_positions
+        ? 0
+        : -0.53 * data.subject_height_m,
   };
 }
 
 const warnings = {
+  relative_scale: t(
+    "Camera translation is in relative units. Motion across unsupported intervals is unresolved.",
+    "机位平移使用相对单位。缺少约束的区间位移未知。",
+  ),
+  translation_chain_disconnected: t(
+    "Translation was detected, but too few background tracks connect its scale across intervals.",
+    "检出了平移，但跨区间共享的背景特征不足以连接尺度。",
+  ),
+  subject_scale_unresolved: t(
+    "The subject path has no demonstrated common scale with the camera.",
+    "人物轨迹和机位尚无可验证的共同尺度。",
+  ),
+
   weak_background: t(
     "The background offers too few reliable ground features. Sky, water and haze can weaken monocular tracking.",
     "地面参考不足。天空、水面或雾气会降低单目反求的可信度。",
@@ -95,6 +132,11 @@ const confidence = {
   low: t("Low confidence", "低可信"),
 };
 const states = {
+  stationary: t("Stationary camera", "静止机位"),
+  pure_rotation: t("Rotation in place", "原地摇摄"),
+  metric_translation: t("Metric translation", "米制平移"),
+  relative_scale: t("Relative-scale translation", "相对尺度平移"),
+  unobservable: t("World motion unobservable", "世界系不可解"),
   stationary_or_pan: t("Stationary or pan in place", "近似固定机位／原地摇摄"),
   translation_supported: t(
     "Background supports translation",
@@ -157,10 +199,38 @@ export function worldDiagnostics(seek) {
     notices.hidden = !notices.children.length;
     const distribution = d.feature_band_counts;
     const total = distribution.upper + distribution.middle + distribution.lower;
+    const models = d.model_counts;
+    const intervals = models
+      ? Object.values(models).reduce((sum, count) => sum + count, 0)
+      : 0;
+    const modelShare =
+      models &&
+      ["stationary", "rotation", "translation", "unobservable"]
+        .map((key) => percent(models[key] / Math.max(1, intervals)))
+        .join(" / ");
     const root = d.same_cadence_high_frequency?.root;
     const world = d.same_cadence_high_frequency?.world;
     values.replaceChildren(
       ...[
+        ...(models
+          ? [
+              [
+                t("Connected pose coverage", "可连接位姿覆盖"),
+                percent(d.metric_coverage),
+              ],
+            ]
+          : []),
+        ...(modelShare
+          ? [
+              [
+                t(
+                  "Intervals · fixed / rotation / translation / unknown",
+                  "区间占比 · 静止／旋转／平移／未知",
+                ),
+                modelShare,
+              ],
+            ]
+          : []),
         [
           t("Camera extent · world / pelvis", "机位幅度 · 世界／骨盆"),
           `${fixed(d.world_excursion_m)} / ${fixed(d.root_excursion_m)} m · ${percent(d.world_to_root_excursion_ratio)}`,

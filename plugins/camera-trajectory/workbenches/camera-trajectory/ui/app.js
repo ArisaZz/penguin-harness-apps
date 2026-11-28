@@ -13,7 +13,6 @@ document.title = title;
 const phases = {
   queued: t("Queued", "排队中"),
   tracking: t("Tracking on CPU", "正在用 CPU 反求"),
-  "agent-running": t("Agent is running", "Agent 正在运行"),
   checking: t("Checking trajectory", "正在校验轨迹"),
   exporting: t("Building Blender file", "正在生成 Blender 文件"),
   completed: t("Ready", "可下载"),
@@ -25,10 +24,7 @@ const errors = {
     "The job was cancelled. Select or upload a clip to start again.",
     "任务已取消。可重新选择或上传片段再试。",
   ),
-  cannot_cancel: t(
-    "The job has already ended or is running in an Agent session.",
-    "任务已结束，或正在 Agent 会话中运行。",
-  ),
+  cannot_cancel: t("The job has already ended.", "任务已结束。"),
   example_missing: t(
     "The built-in clip could not load. Choose a local video or try again.",
     "内置片段加载失败。可以重试或选择本地视频。",
@@ -76,9 +72,8 @@ const errors = {
     "本地队列已满。已有任务完成后可再上传。",
   ),
   job_busy: t("Wait for this job to finish.", "请等待此任务完成。"),
-  agent_timeout: t("The Agent session timed out.", "等待 Agent 会话超时。"),
   trajectory_missing: t(
-    "The Agent did not produce a trajectory file.",
+    "The tracker produced no trajectory file.",
     "未找到有效的轨迹文件。",
   ),
   world_unobservable: t(
@@ -109,8 +104,6 @@ let maxUpload = 48 * 1024 * 1024;
 let busy = false;
 let historyRevision = "";
 let metricsRevision = "";
-let agentSource = null;
-let agentWatched = null;
 let runtime = null;
 let checkingEnvironment = false;
 let environmentPoll;
@@ -219,15 +212,6 @@ const submit = node(
   { className: "wb-primary", type: "submit", value: "local" },
   t("Track video", "反求轨迹"),
 );
-const submitAgent = node(
-  "button",
-  {
-    type: "submit",
-    value: "agent",
-    title: t("Uses the Project’s configured model", "使用项目配置的模型"),
-  },
-  t("Run with Agent", "交给 Agent 运行"),
-);
 const status = node("p", { className: "camera-status", role: "status" });
 const repair = button("", () => {});
 repair.hidden = true;
@@ -267,11 +251,6 @@ const sequenceSeek = node("input", {
   "aria-label": t("Sequence frame", "序列帧"),
 });
 sequenceSeek.addEventListener("input", draw);
-const fallbackNotice = node("p", {
-  className: "camera-status camera-fallback",
-  role: "status",
-  hidden: true,
-});
 const example = button(
   t("Try the sample clip", "用示例片段试试"),
   loadExample,
@@ -331,25 +310,31 @@ function showCoordinates(world) {
   worldMode = world;
   selectWorld.setAttribute("aria-pressed", String(world));
   selectPelvis.setAttribute("aria-pressed", String(!world));
-  worldLegend.hidden = !world;
+  worldLegend.hidden = !world || !worldData?.hasSubject;
   worldPathKey.hidden = worldTravel.hidden = !world || !worldData;
   if (world && worldData) {
-    const { cameraTravel, subjectTravel, cameraNet, subjectNet } = worldData;
+    const { cameraTravel, subjectTravel, cameraNet, subjectNet, lengthUnit } =
+      worldData;
     cameraPathKey.textContent = t(
-      `Camera ${cameraTravel.toFixed(2)} m`,
-      `机位 ${cameraTravel.toFixed(2)} m`,
+      `Camera ${cameraTravel.toFixed(2)} ${lengthUnit}`,
+      `机位 ${cameraTravel.toFixed(2)} ${lengthUnit}`,
     );
-    subjectPathKey.textContent = t(
-      `Subject ${subjectTravel.toFixed(2)} m (dashed)`,
-      `人物 ${subjectTravel.toFixed(2)} m（虚线）`,
-    );
+    subjectPathKey.textContent =
+      subjectTravel == null
+        ? t("Subject path unavailable", "人物世界路径不可用")
+        : t(
+            `Subject ${subjectTravel.toFixed(2)} m (dashed)`,
+            `人物 ${subjectTravel.toFixed(2)} m（虚线）`,
+          );
     const ratio =
-      subjectTravel > 1e-6
-        ? (cameraTravel / subjectTravel).toFixed(2) + "×"
-        : t("subject did not translate", "人物位移为零");
+      subjectTravel == null
+        ? "—"
+        : subjectTravel > 1e-6
+          ? (cameraTravel / subjectTravel).toFixed(2) + "×"
+          : t("subject did not translate", "人物位移为零");
     worldTravel.textContent = t(
-      `Total distance ratio (camera ÷ subject): ${ratio} · start-to-end: ${cameraNet.toFixed(2)} / ${subjectNet.toFixed(2)} m`,
-      `累计路程比（机位 ÷ 人物）${ratio} · 首尾净位移 ${cameraNet.toFixed(2)}／${subjectNet.toFixed(2)} m`,
+      `Travel ratio (camera ÷ subject): ${ratio} · start-to-end: ${cameraNet.toFixed(2)} / ${subjectNet?.toFixed(2) ?? "—"} ${lengthUnit}`,
+      `累计路程比（机位 ÷ 人物）${ratio} · 首尾净位移 ${cameraNet.toFixed(2)}／${subjectNet?.toFixed(2) ?? "—"} ${lengthUnit}`,
     );
   }
   coordinateHelp.textContent = world
@@ -411,7 +396,6 @@ function showView(is3d) {
   draw();
 }
 const curves = node("canvas", { className: "camera-plot short" });
-const transcript = node("ol", { className: "camera-transcript", role: "log" });
 plan.setAttribute(
   "aria-label",
   t("Camera trajectory viewed from above", "相机轨迹俯视图"),
@@ -449,7 +433,6 @@ const upload = node(
   ),
   blendModeField,
   submit,
-  submitAgent,
 );
 file.title = t(
   "Choose a video, or drop it into the upload area",
@@ -473,9 +456,6 @@ function card(title, ...children) {
     ...children,
   );
 }
-
-const agentCard = card(t("Agent activity", "Agent 运行记录"), transcript);
-agentCard.hidden = true;
 
 const environmentChecks = node("ul", {
   className: "camera-environment-checks",
@@ -609,13 +589,11 @@ document.body.append(
           t("Analyze a clip", "分析片段"),
           upload,
           status,
-          fallbackNotice,
           repair,
           progressPanel,
           cancelJob,
         ),
         environmentCard,
-        agentCard,
         card(t("History", "历史任务"), history),
       ),
       node(
@@ -669,35 +647,13 @@ async function api(route, options) {
   return result;
 }
 
-function message(value, error = false) {
+function message(value, error = false, details = null) {
   const environmentNeeded =
     error &&
     /executable_missing|ModuleNotFoundError|opencv_version|environment_/.test(
       value,
     );
-  const inputFailed =
-    error &&
-    /invalid_|file_too_large|unsupported_container|clip_too_long|select_video|no readable stream|Unreadable image/.test(
-      value,
-    );
-  const current =
-    errors[value] ??
-    (!error || !value
-      ? value
-      : environmentNeeded
-        ? t(
-            "The tracking tools could not start. Check Python, OpenCV or Blender below.",
-            "本机工具启动失败。请在下方检查 Python、OpenCV 或 Blender。",
-          )
-        : inputFailed
-          ? t(
-              "The clip could not be decoded. Re-encode it as MP4 or choose a matching PNG sequence.",
-              "片段无法解码。可转为 MP4，或换用尺寸匹配的 PNG 序列。",
-            )
-          : t(
-              "The task could not finish. Try a shorter clip, or use local tracking if an Agent task failed.",
-              "任务未能完成。可试较短的片段，或在 Agent 失败时改用本地反求。",
-            ));
+  const current = details ? failureText(details) : (errors[value] ?? value);
   if (status.textContent !== (current ?? ""))
     status.textContent = current ?? "";
   status.title = error ? String(value ?? "") : "";
@@ -728,9 +684,7 @@ function renderProgress(job) {
   const running =
     job &&
     (job.canCancel ||
-      ["queued", "tracking", "agent-running", "checking", "exporting"].includes(
-        job.status,
-      ) ||
+      ["queued", "tracking", "checking", "exporting"].includes(job.status) ||
       Object.values(job.blends ?? {}).includes("queued"));
   progressPanel.hidden = !running;
   cancelJob.hidden = !job?.canCancel;
@@ -743,13 +697,6 @@ function renderProgress(job) {
   const key = JSON.stringify([job.id, job.status, job.progress, stages]);
   if (stageRevision === key) return;
   stageRevision = key;
-  if (job.mode === "agent" && job.status !== "queued") {
-    progressPanel.textContent = t(
-      "Follow the tool events below. To stop a running Agent, open its host session.",
-      "下方显示工具事件。要停止运行中的 Agent，请打开宿主会话。",
-    );
-    return;
-  }
   progressPanel.replaceChildren(
     ...stages.map((stage) => {
       const value = job.progress?.[stage];
@@ -846,7 +793,7 @@ async function loadExample() {
     height.value = "1.65";
     changeSource();
     height.value = "1.65";
-    if (!submit.disabled) await submitInput("local", false);
+    if (!submit.disabled) await submitInput(false);
     else message("executable_missing", true);
   } catch {
     message("example_missing", true);
@@ -894,7 +841,6 @@ dropArea.addEventListener("drop", (event) => {
 function syncUploadControls() {
   const disabled = busy || (!!runtime && !runtime.python.ready);
   submit.disabled = disabled;
-  submitAgent.disabled = disabled;
   blend.disabled = !runtime?.blender.version;
   if (blend.disabled) blend.checked = false;
   blendModeField.hidden = !blend.checked;
@@ -1040,13 +986,10 @@ async function startEnvironmentSetup() {
 
 upload.addEventListener("submit", (event) => {
   event.preventDefault();
-  void submitInput(
-    event.submitter === submitAgent ? "agent" : "local",
-    blend.checked,
-  );
+  void submitInput(blend.checked);
 });
 
-async function submitInput(mode, exportBlend) {
+async function submitInput(exportBlend) {
   if (busy) return;
   const movie = file.files?.[0];
   const png = sourceType.value === "png";
@@ -1069,7 +1012,6 @@ async function submitInput(mode, exportBlend) {
       height: height.value,
       blend: exportBlend ? "1" : "0",
       blendMode: exportBlend ? blendMode.value : "world",
-      mode,
     });
     const headers = { "content-type": "application/octet-stream" };
     let job;
@@ -1144,7 +1086,7 @@ function historyItem(job) {
       "small",
       {},
       [
-        job.mode === "agent" ? "Agent" : t("Local", "本地"),
+        t("Local", "本地"),
         phases[job.status],
         new Date(job.createdAt).toLocaleString(),
       ].join(" · "),
@@ -1245,7 +1187,12 @@ function displayMetrics(job) {
   const worldAvailable =
     job.summary.world_status === "observable" ||
     (job.summary.world_status == null && Boolean(worldData));
-  for (const [mode, label] of Object.entries(exportModes)) {
+  for (const [mode, standardLabel] of Object.entries(exportModes)) {
+    const label =
+      mode === "world" &&
+      (job.summary.world_unit === "relative" || worldData?.relativeScale)
+        ? t("World (relative scale)", "世界系（相对尺度）")
+        : standardLabel;
     if (mode === "world" && !worldAvailable) continue;
     const endpoint = `blend?mode=${mode}`;
     if (all[mode] === "available") {
@@ -1271,7 +1218,6 @@ function displayMetrics(job) {
         control.disabled = true;
         try {
           await api(`jobs/${job.id}/${endpoint}`, { method: "POST" });
-          if (job.mode === "agent") agentWatched = null;
           await refresh();
         } catch (error) {
           message(error.message, true);
@@ -1284,52 +1230,9 @@ function displayMetrics(job) {
   }
 }
 
-function renderAgent(job) {
-  const id = job?.agent ? job.id : null;
-  if (id === agentWatched) return;
-  agentSource?.close();
-  agentWatched = id;
-  agentCard.hidden = !id;
-  transcript.replaceChildren();
-  if (!id) return;
-  const source = new EventSource("../api/jobs/" + id + "/agent-events");
-  agentSource = source;
-  source.onmessage = (message) => {
-    const { events, done } = JSON.parse(message.data);
-    const labels = {
-      started: t("Session started", "会话已启动"),
-      tool: t("Tool call", "调用工具"),
-      toolFinished: t("Tool returned", "工具已返回"),
-      finished: t("Session ended", "会话已结束"),
-      answer: t("Result", "结果"),
-      error: t("Session error", "会话错误"),
-    };
-    const atEnd =
-      transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight <
-      20;
-    transcript.replaceChildren(
-      ...events.map(({ kind, text }) => {
-        const item = node(
-          "li",
-          {},
-          [labels[kind], text].filter(Boolean).join(" · "),
-        );
-        item.dataset.kind = kind;
-        return item;
-      }),
-    );
-    if (atEnd) transcript.scrollTop = transcript.scrollHeight;
-    if (done) {
-      source.close();
-      void refresh();
-    }
-  };
-}
-
 function failureText(failure) {
   const labels = {
     environment: t("Environment", "环境"),
-    "agent-session": t("Agent session", "Agent 会话"),
     tracking: t("Tracking", "轨迹反求"),
     checking: t("Validation", "轨迹校验"),
     export: t("Blender export", "Blender 导出"),
@@ -1390,17 +1293,12 @@ function render() {
   }
   if (!busy || job) {
     const notice = job?.error ?? job?.blendError;
-    message(notice || phases[job?.status], !!notice);
-    const details = job?.failure ?? job?.exportFailure;
-    if (notice && details) status.textContent += " " + failureText(details);
-    else if (notice && !errors[notice] && notice !== status.textContent)
-      status.textContent += " " + notice;
+    message(
+      notice || phases[job?.status],
+      !!notice,
+      job?.failure ?? job?.exportFailure,
+    );
   }
-  fallbackNotice.hidden = !job?.agentFallback;
-  fallbackNotice.textContent = job?.agentFallback
-    ? t("Switched to local tracking. ", "已改用本地反求。") +
-      failureText(job.agentFallback)
-    : "";
   const metricsKey = [
     job?.id,
     job?.status,
@@ -1412,7 +1310,6 @@ function render() {
     displayMetrics(job);
   }
   renderProgress(job);
-  renderAgent(job);
   if (job?.summary && loaded !== job.id) {
     loaded = job.id;
     const version = requestVersion;
@@ -1478,8 +1375,10 @@ function canvas(element) {
 
 function line(ctx, coordinates, breaks, color, width = 1.5) {
   ctx.beginPath();
-  coordinates.forEach(([x, y], i) => {
-    if (!i || breaks?.[i]) ctx.moveTo(x, y);
+  coordinates.forEach((point, i) => {
+    if (!point) return;
+    const [x, y] = point;
+    if (!i || !coordinates[i - 1] || breaks?.[i]) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
   });
   ctx.strokeStyle = color;
@@ -1553,19 +1452,28 @@ function plot(element, data, build) {
   return { ...surface, geometry: cached.geometry };
 }
 
-function drawPlan(ctx, w, h, { frames, isWorld }) {
+function drawPlan(
+  ctx,
+  w,
+  h,
+  { frames, isWorld, hasSubject, lengthUnit = "m" },
+) {
   const span = Math.max(
     1,
-    ...frames.flatMap(({ position, subjectPosition }) =>
-      (subjectPosition ? [position, subjectPosition] : [position]).map(
-        ([x, y]) => Math.hypot(x, y),
+    ...frames
+      .filter((f) => f.position)
+      .flatMap(({ position, subjectPosition }) =>
+        (subjectPosition ? [position, subjectPosition] : [position]).map(
+          ([x, y]) => Math.hypot(x, y),
+        ),
       ),
-    ),
   );
   const factor = (0.44 * Math.min(w, h)) / span;
   const project = ([x, y]) => [w * 0.5 + factor * x, h * 0.52 - factor * y];
-  const points = frames.map((f) => project(f.position));
-  const people = isWorld ? frames.map((f) => project(f.subjectPosition)) : null;
+  const points = frames.map((f) => (f.position ? project(f.position) : null));
+  const people = hasSubject
+    ? frames.map((f) => (f.subjectPosition ? project(f.subjectPosition) : null))
+    : null;
   const gaps = frames.map((f, i) => i > 0 && f.shot !== frames[i - 1].shot);
   line(ctx, points, gaps, "#65d5c0", 2.1);
   if (people) {
@@ -1581,33 +1489,40 @@ function drawPlan(ctx, w, h, { frames, isWorld }) {
     w * 0.5 + 9,
     h * 0.52 + 5,
   );
-  ctx.fillText(span.toFixed(1) + " m", 10, h - 11);
+  ctx.fillText(span.toFixed(1) + " " + lengthUnit, 10, h - 11);
   return { points, people };
 }
 
 function drawCurves(ctx, w, h, { frames, isWorld, jumps }) {
-  const origin = isWorld ? frames[0].position : [0, 0, 0];
+  const origin = isWorld ? frames.find((f) => f.position).position : [0, 0, 0];
   const positions = frames.map(({ position }) =>
-    position.map((value, i) => value - origin[i]),
+    position?.map((value, i) => value - origin[i]),
   );
-  const elevations = positions.map(
-    ([x, y, z]) => (Math.atan2(z, Math.hypot(x, y)) * 180) / Math.PI,
+  const elevations = positions.map((p) =>
+    p ? (Math.atan2(p[2], Math.hypot(p[0], p[1])) * 180) / Math.PI : null,
   );
-  const distances = positions.map((position) => Math.hypot(...position));
+  const distances = positions.map((position) =>
+    position ? Math.hypot(...position) : null,
+  );
   const gaps = frames.map((f, i) => i > 0 && f.shot !== frames[i - 1].shot);
   for (const [data, color, dash] of [
     [elevations, "#87e7d9", []],
     [distances, "#ffd3a0", [5, 4]],
   ]) {
-    const min = Math.min(...data);
-    const max = Math.max(...data);
+    const known = data.filter((value) => value != null);
+    const min = Math.min(...known);
+    const max = Math.max(...known);
     ctx.setLineDash(dash);
     line(
       ctx,
-      data.map((d, i) => [
-        8 + ((w - 16) * i) / (data.length - 1),
-        8 + (h - 22) * (max === min ? 0.5 : (max - d) / (max - min)),
-      ]),
+      data.map((d, i) =>
+        d == null
+          ? null
+          : [
+              8 + ((w - 16) * i) / (data.length - 1),
+              8 + (h - 22) * (max === min ? 0.5 : (max - d) / (max - min)),
+            ],
+      ),
       gaps,
       color,
       1.6,
@@ -1672,11 +1587,11 @@ function draw(videoTime) {
       Number.isFinite(sec) ? sec.toFixed(1) + " s" : "—";
     timecode.textContent = [format(time), format(duration)].join(" / ");
   }
-  if (top?.geometry) {
+  if (top?.geometry?.points[index]) {
     const ctx = top.context;
     const { points, people } = top.geometry;
     const [cx, cy] = points[index];
-    if (people) dot(ctx, ...people[index], "#ffd09f", 4.5);
+    if (people?.[index]) dot(ctx, ...people[index], "#ffd09f", 4.5);
     dot(ctx, cx, cy, "#eefafa", 4.5);
     const [qw, qx, qy, qz] = view.frames[index].quaternion;
     line(
@@ -1711,10 +1626,13 @@ function draw(videoTime) {
     ctx.fillStyle = "#b9cad2";
     ctx.font = "11px system-ui";
     ctx.fillText(
-      elevations[index].toFixed(1) +
-        "°  ·  " +
-        distances[index].toFixed(2) +
-        " m",
+      distances[index] == null
+        ? t("No supported pose", "本帧位姿缺测")
+        : elevations[index].toFixed(1) +
+            "°  ·  " +
+            distances[index].toFixed(2) +
+            " " +
+            (view.lengthUnit ?? "m"),
       9,
       h - 4,
     );

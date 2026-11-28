@@ -6,6 +6,8 @@ import math
 import cv2
 import numpy as np
 
+from world_motion import Motion, choose_motion, continuing_pose, cost, overlap, relative_translation
+
 
 BLENDER_TO_CV = np.diag([1., -1., -1.])
 LEVEL = np.array([[1., 0., 0.], [0., 0., 1.], [0., -1., 0.]])
@@ -159,7 +161,12 @@ class WorldTrack:
             self.anchor = self.key(frame, gray, mask, points)
         elif frame-self.anchor.frame >= KEY_STRIDE:
             self.add_edge(Key(frame, gray, mask, points))
-            self.anchor = self.key(frame, gray, mask, points)
+            # Carry precise endpoints for multi-view scale instead of re-detecting every track.
+            survivors = self.edges[-1][2][:130]
+            fresh, _ = overlap(points, survivors, 2.7)
+            keep = np.ones(len(points), bool)
+            keep[fresh] = False
+            self.anchor = self.key(frame, gray, mask, np.vstack((survivors, points[keep][:100])))
         self.last = Key(frame, gray, mask, points)
         self.cut = shot > 0
         self.mask_fractions.append(1-cv2.countNonZero(mask)/mask.size)
@@ -221,60 +228,76 @@ class WorldTrack:
         counts = np.zeros(3, int)
         azimuth = []
         for end, a, b in self.edges:
-            if len(a) < 16:
+            broad = (len(a) >= 16 and np.ptp(a[:, 0]) > .27*size[0]
+                     and np.ptp(a[:, 1]) > .19*(bottom-top))
+            if not broad:
                 support.append(0)
-                evidence.append((end, np.eye(3), None))
+                evidence.append((end, np.eye(3), None, None))
                 continue
             rotation, residual = rotation_only(a, b, k)
-            horizontal = np.ptp(a[:, 0])
-            vertical = np.ptp(a[:, 1])
-            broad = horizontal > .36*size[0] and vertical > .24*(bottom-top)
-            if broad:
-                rotation_residuals.append(float(np.quantile(residual, .8)))
-                azimuth.append(float(np.median(b[:, 0]-a[:, 0])))
+            rotation_residuals.append(float(np.quantile(residual, .8)))
+            azimuth.append(float(np.median(b[:, 0]-a[:, 0])))
             floor = ground_homography(a, b, k, size, self.content)
-            if floor is not None and broad:
-                planar_intervals += 1
-            else:
-                floor = None
-            is_rotation = broad and np.quantile(residual, .8) <= .70
-            use = residual <= 1.
-            valid = a[use]
-            errors = residual[use]
+            motion = choose_motion(a, b, k, rotation, residual, size, bottom-top)
             if floor is not None:
-                floor_a, floor_errors = floor[1], floor[3]
-                above_floor = valid[:, 1] <= top + .54*(bottom-top)
-                valid = np.concatenate((valid[above_floor], floor_a))
-                errors = np.concatenate((errors[above_floor], floor_errors))
-            if not broad:
-                valid, errors = valid[:0], errors[:0]
-            bands = np.clip(((valid[:, 1]-top) / max(1, bottom-top)*3).astype(int), 0, 2)
-            counts += np.bincount(bands, minlength=3)
-            support.append(len(valid))
-            reprojection.extend(errors)
-            evidence.append((end, rotation if broad else np.eye(3), (floor, is_rotation, broad)))
+                planar_intervals += 1
+                # Compare all three models on the same verified ground features as well.
+                g, floor_a, floor_b, errors, _ = floor
+                after_rotation = project(rays(floor_a,k) @ rotation.T,k)
+                if (motion is None or motion.kind != "translation") and (
+                    cost(errors, 8) < min(cost(np.linalg.norm(after_rotation-floor_b,axis=1), 3),
+                                          cost(np.linalg.norm(floor_a-floor_b,axis=1), 0))
+                ):
+                    lower = a[:, 1] > top + .54*(bottom-top)
+                    use = lower & (np.linalg.norm(cv2.perspectiveTransform(
+                        a[:, None], k @ g @ np.linalg.inv(k))[:, 0]-b,axis=1) < 1.15)
+                    motion = Motion("translation", rotation, residual, use, source="ground_homography")
+            if motion is not None:
+                valid, errors = a[motion.inliers], motion.residual[motion.inliers]
+                if motion.source == "ground_homography":
+                    valid, errors = floor[1], floor[3]
+                bands = np.clip(((valid[:, 1]-top) / max(1, bottom-top)*3).astype(int), 0, 2)
+                counts += np.bincount(bands, minlength=3)
+                support.append(len(valid))
+                reprojection.extend(errors)
+            else:
+                support.append(0)
+            evidence.append((end, rotation, floor, motion))
         total = len(evidence)
         rotation_coverage = len(rotation_residuals)/total
-        static_fraction = sum(bool(state and state[1]) for _, _, state in evidence)/total
+        kinds = [m.kind if m is not None else "unobservable" for _, _, _, m in evidence]
+        model_counts = {name: kinds.count(name) for name in ("stationary","rotation","translation","unobservable")}
+        static_fraction = model_counts["stationary"]/total
         ground_coverage = planar_intervals/total
         initial = self.initial_attitude(evidence)
         translations, attitudes, trusted, measured = self.chain(evidence, initial)
-        missing = np.flatnonzero(np.diff(np.r_[False, ~trusted, False].astype(int)))
-        gaps = [list(map(int, (lo, hi-1))) for lo, hi in zip(missing[::2], missing[1::2])]
-        long_gap = any(hi-lo+1 > .65*fps for lo, hi in gaps)
-        edge_gap = not trusted[-1] and bool(gaps) and gaps[-1][1]-gaps[-1][0]+1 > KEY_STRIDE
         scale, scale_data = self.scale(data, translations, attitudes, pelvis_in_camera, trusted)
-        metric = (not self.cut and not long_gap and not edge_gap and ground_coverage >= .65
-                  and trusted.mean() >= .88 and scale is not None)
-        fixed = not self.cut and static_fraction >= .94 and rotation_coverage >= .95
-        keys = np.r_[0, [end for end, _, _ in evidence]]
+        gaps = self.gaps(trusted)
+        long_gap = any(hi-lo+1 > .65*fps for lo, hi in gaps)
+        metric = (not self.cut and not long_gap and ground_coverage >= .65
+                  and trusted.mean() >= .88 and scale is not None and model_counts["translation"] > 0)
+        fixed = not self.cut and model_counts["translation"] == 0 and model_counts["unobservable"] <= .42*total
+        relative = False
+        if not self.cut and not metric and not fixed:
+            ground_relative = model_counts["translation"] > 0 and trusted.mean() >= .74 and bool(measured)
+            if not ground_relative:
+                translations, attitudes, trusted, measured = self.relative_chain(evidence, initial)
+            relative = (len(measured) >= (2 if total >= 5 else 1)
+                        and trusted.sum() >= min(n, max(4, round(.55*fps))))
+        gaps = self.gaps(trusted)
+        model = ("stationary" if not model_counts["rotation"] else "pure_rotation") if fixed else (
+            "metric_translation" if metric else "relative_scale" if relative else "unobservable")
+        keys = np.r_[0, [end for end, *_ in evidence]]
         if keys[-1]-keys[-2] < KEY_STRIDE:
             keys = keys[:-1]
         key_fps = fps / KEY_STRIDE
         root_high = high_frequency(root[keys], r_relative[keys], key_fps)
         diagnostics = {
-            "confidence": "general" if metric or fixed else "low",
-            "camera_state": "translation_unresolved",
+            "confidence": "general" if metric or fixed or relative and trusted.mean() >= .85 else "low",
+            "camera_state": model,
+            "model_counts": model_counts,
+            "model_intervals": [{"end_frame": end, "model": kind, "source": motion.source if motion else None}
+                                for (end, _, _, motion), kind in zip(evidence,kinds)],
             "foreground_mask_fraction": float(np.mean(self.mask_fractions)),
             "foreground_endpoint_rejected_fraction": self.mask_rejected/max(1, self.tracks_before_mask),
             "static_feature_count_p50": float(np.median(support)) if support else 0.,
@@ -289,6 +312,7 @@ class WorldTrack:
             "rotation_only_fraction": static_fraction,
             "ground_coverage": ground_coverage,
             "metric_coverage": float(trusted.mean()),
+            "linked_translation_intervals": len(measured),
             "unobserved_intervals": gaps,
             "key_stride_frames": KEY_STRIDE,
             "translation_per_camera_height_p50": float(np.median(measured)) if measured else None,
@@ -309,47 +333,50 @@ class WorldTrack:
         warnings = diagnostics["warnings"]
         if self.cut:
             warnings.append("shot_cut")
-        if rotation_coverage < .8 or ground_coverage < .65 and not fixed:
+        if rotation_coverage < .8:
             warnings.append("weak_background")
-        if (long_gap or edge_gap) and not fixed:
-            warnings.append("background_gaps")
-        if not metric and not fixed:
+        if model == "unobservable":
             warnings.append("metric_unobservable")
-        if metric and gaps:
-            warnings.append("interpolated_motion")
+        if gaps:
+            warnings.append("interpolated_motion" if metric else "background_gaps")
+        if relative:
+            warnings.append("relative_scale")
         if data.get("intrinsics", {}).get("estimated"):
             warnings.append("estimated_intrinsics")
         anchor = next((f["frame"] for f in data["frames"]
                        if f["subject"]["observed"] and f["subject"].get("confidence", 1.) >= .30), None)
+        with_subject = anchor is not None and not relative
         camera = subject = quaternions = None
-        if (metric or fixed) and anchor is not None:
+        if model != "unobservable":
             cv_attitudes = attitudes
             attitudes = attitudes @ BLENDER_TO_CV
             pelvis_world = np.einsum("nij,nj->ni", attitudes, pelvis_in_camera)
-            forward = (attitudes[anchor] @ r_relative[anchor].T) @ [0., -1., 0.]
-            yaw = -np.pi/2 - math.atan2(forward[1], forward[0])
+            yaw = 0.
+            if with_subject:
+                forward = (attitudes[anchor] @ r_relative[anchor].T) @ [0., -1., 0.]
+                yaw = -np.pi/2 - math.atan2(forward[1], forward[0])
             yaw_rotation = cv2.Rodrigues(np.array([0., 0., yaw]))[0]
-            up_to_scale = translations * (scale if scale is not None else 1.)
-            drift = float(np.linalg.norm(up_to_scale[-1]-up_to_scale[0]) / ((n-1)/fps))
+            path = translations * scale if metric else translations
             if fixed:
-                diagnostics["camera_state"] = "stationary_or_pan"
-                diagnostics["drift_speed_mps"] = drift if metric else None
-                if metric and (drift > .05 or np.linalg.norm(up_to_scale-up_to_scale[0], axis=1).max() > .20):
-                    warnings.append("stationary_background_drift")
-                    diagnostics["confidence"] = "low"
-                up_to_scale = np.zeros_like(translations)
-            else:
-                diagnostics["camera_state"] = "translation_supported"
-            if metric and not fixed:
-                # Reconstruct unresolved short spans between measured key poses.
-                key_frames = np.r_[0, [end for end, _, _ in evidence]]
+                path = np.zeros_like(path)
+                if diagnostics["background_reprojection_px"]["p90"] is not None and (
+                    diagnostics["background_reprojection_px"]["p90"] < .55 and trusted.mean() >= .92
+                ):
+                    diagnostics["confidence"] = "trusted"
+            if metric and gaps:
+                # Interpolate only isolated gaps across the connected ground solution.
+                key_frames = np.r_[0, [end for end, *_ in evidence]]
                 good_keys = key_frames[trusted[key_frames]]
-                up_to_scale = np.column_stack([
-                    np.interp(np.arange(n), good_keys, axis[good_keys]) for axis in up_to_scale.T
+                path = np.column_stack([
+                    np.interp(np.arange(n), good_keys, axis[good_keys]) for axis in path.T
                 ])
-            raw_subject = up_to_scale + pelvis_world
-            camera = (up_to_scale-raw_subject[anchor]) @ yaw_rotation.T
-            subject = (raw_subject-raw_subject[anchor]) @ yaw_rotation.T
+            first_valid = int(np.flatnonzero(trusted)[0]) if relative else 0
+            origin = path[first_valid]
+            if with_subject:
+                raw_subject = path + pelvis_world
+                origin = raw_subject[anchor]
+                subject = (raw_subject-origin) @ yaw_rotation.T
+            camera = (path-origin) @ yaw_rotation.T
             world_r = yaw_rotation @ attitudes
             quaternions = []
             for attitude in world_r:
@@ -357,94 +384,79 @@ class WorldTrack:
                 if quaternions and q @ quaternions[-1] < 0:
                     q = -q
                 quaternions.append(q.tolist())
-            movement = np.linalg.norm(camera-camera[0], axis=1)
-            diagnostics["world_excursion_m"] = float(movement.max())
-            diagnostics["world_to_root_excursion_ratio"] = float(movement.max()/max(.001, diagnostics["root_excursion_m"]))
+            last_valid = int(np.flatnonzero(trusted)[-1]) if relative else len(camera)-1
+            movement = np.linalg.norm(camera-camera[first_valid], axis=1)
+            diagnostics["world_excursion_m"] = float(movement.max()) if not relative else None
+            diagnostics["world_to_root_excursion_ratio"] = float(movement.max()/max(.001, diagnostics["root_excursion_m"])) if not relative else None
             time = np.arange(n)/fps
             direction = (time-time.mean()) @ camera / np.sum((time-time.mean())**2)
-            diagnostics["trend_speed_mps"] = float(np.linalg.norm(direction))
+            diagnostics["trend_speed_mps"] = float(np.linalg.norm(direction)) if not relative else None
             axis = cv_attitudes[0, :, 2] @ yaw_rotation.T
             along = (camera-camera[0]) @ axis
-            diagnostics["initial_view_axis_travel_m"] = float(along[-1])
+            diagnostics["initial_view_axis_travel_m"] = float(along[-1]) if not relative else None
             lateral = (camera-camera[0]) @ (world_r[0] @ [1., 0., 0.])
-            range_to_subject = np.linalg.norm(subject-camera, axis=1)
-            diagnostics["subject_range_change_m"] = float(range_to_subject[-1]-range_to_subject[0])
-            diagnostics["initial_right_travel_m"] = float(lateral[-1])
-            diagnostics["lateral_excursion_m"] = float(np.ptp(lateral))
-            travel = np.linalg.norm(np.diff(camera, axis=0), axis=1).sum()
-            subject_travel = float(np.linalg.norm(np.diff(subject, axis=0), axis=1).sum())
-            diagnostics["integrated_camera_travel_m"] = float(travel)
-            diagnostics["integrated_subject_travel_m"] = subject_travel
-            diagnostics["camera_net_displacement_m"] = float(movement[-1])
-            diagnostics["subject_net_displacement_m"] = float(np.linalg.norm(subject[-1]-subject[0]))
-            diagnostics["camera_to_subject_travel_ratio"] = float(travel/subject_travel) if subject_travel > 1e-6 else None
-            diagnostics["net_over_path_length_ratio"] = float(movement[-1]/travel) if travel > .001 else None
+            if subject is not None:
+                range_to_subject = np.linalg.norm(subject-camera, axis=1)
+                diagnostics["subject_range_change_m"] = float(range_to_subject[-1]-range_to_subject[0])
+            diagnostics["initial_right_travel_m"] = float(lateral[-1]) if not relative else None
+            diagnostics["lateral_excursion_m"] = float(np.ptp(lateral)) if not relative else None
+            steps = np.linalg.norm(np.diff(camera, axis=0), axis=1)
+            travel = steps[trusted[:-1] & trusted[1:]].sum() if relative else steps.sum()
+            subject_travel = float(np.linalg.norm(np.diff(subject, axis=0), axis=1).sum()) if subject is not None else None
+            diagnostics["integrated_camera_travel"] = float(travel)
+            diagnostics["integrated_subject_travel"] = subject_travel
+            diagnostics["camera_net_displacement"] = float(movement[last_valid])
+            diagnostics["subject_net_displacement"] = float(np.linalg.norm(subject[-1]-subject[0])) if subject is not None else None
+            if not relative:
+                diagnostics["integrated_camera_travel_m"] = float(travel)
+                diagnostics["integrated_subject_travel_m"] = subject_travel
+                diagnostics["camera_net_displacement_m"] = diagnostics["camera_net_displacement"]
+                diagnostics["subject_net_displacement_m"] = diagnostics["subject_net_displacement"]
+            diagnostics["camera_to_subject_travel_ratio"] = float(travel/subject_travel) if subject_travel and subject_travel > 1e-6 else None
+            diagnostics["net_over_path_length_ratio"] = float(movement[last_valid]/travel) if travel > .001 else None
             forward_directions = -world_r[:, :, 2]
             yaw_angles = np.unwrap(np.arctan2(forward_directions[:, 1], forward_directions[:, 0]))
             diagnostics["net_yaw_deg"] = float(np.degrees(yaw_angles[-1]-yaw_angles[0]))
             significant = np.diff(along)[np.abs(np.diff(along)) > .002]
             diagnostics["view_axis_forward_fraction"] = float(np.mean(significant > 0)) if len(significant) else None
-            diagnostics["world_jumps"] = jumps(camera, world_r, fps)
-            diagnostics["world_subject_jumps"] = jumps(subject, world_r, fps)
-            diagnostics["world_subject_jumps"] = [
-                item for item in diagnostics["world_subject_jumps"] if item["kind"] == "translation"
-            ]
-            diagnostics["world_high_frequency"] = high_frequency(camera, world_r, fps)
-            high = high_frequency(camera[keys], world_r[keys], key_fps)
-            diagnostics["same_cadence_high_frequency"]["world"] = high
-            if high and root_high and any(high[var] > .65*root_high[var] and high[var] > level
-                                      for var, level in (("translation_m2_s2", .005), ("rotation_deg2_s2", 9.))):
-                warnings.append("world_high_frequency")
-            if (metric and not fixed and ground_coverage >= .9 and scale_data["relative_mad"] < .12
-                    and not warnings and static_fraction < .3):
-                diagnostics["confidence"] = "trusted"
-        else:
-            diagnostics["confidence"] = "low"
-            if anchor is None:
-                warnings.append("subject_anchor_missing")
-        observable = camera is not None and diagnostics["confidence"] != "low"
+            if not relative:
+                diagnostics["world_jumps"] = jumps(camera, world_r, fps)
+                diagnostics["world_subject_jumps"] = [
+                    item for item in jumps(subject, world_r, fps) if item["kind"] == "translation"
+                ] if subject is not None else None
+                diagnostics["world_high_frequency"] = high_frequency(camera, world_r, fps)
+                high = high_frequency(camera[keys], world_r[keys], key_fps)
+                diagnostics["same_cadence_high_frequency"]["world"] = high
+                if high and root_high and any(high[var] > .65*root_high[var] and high[var] > level
+                                          for var, level in (("translation_m2_s2", .005), ("rotation_deg2_s2", 9.))):
+                    warnings.append("world_high_frequency")
+        if model != "unobservable" and not with_subject:
+            warnings.append("subject_scale_unresolved" if relative else "subject_anchor_missing")
+        observable = camera is not None
         reasons = []
         if not observable:
-            if camera is not None:
-                diagnostics["camera_state"] = "translation_unresolved"
-                for key in (
-                    "world_jumps", "world_subject_jumps", "world_high_frequency",
-                    "world_excursion_m", "world_to_root_excursion_ratio", "trend_speed_mps",
-                    "integrated_camera_travel_m", "integrated_subject_travel_m",
-                    "camera_net_displacement_m", "subject_net_displacement_m",
-                    "camera_to_subject_travel_ratio", "initial_view_axis_travel_m",
-                    "initial_right_travel_m", "lateral_excursion_m", "subject_range_change_m",
-                    "net_over_path_length_ratio", "net_yaw_deg", "view_axis_forward_fraction",
-                ):
-                    diagnostics[key] = None
-                diagnostics["same_cadence_high_frequency"]["world"] = None
             if self.cut:
                 reasons.append("shot_cut")
-            if diagnostics["static_feature_count_p50"] < 16 or rotation_coverage < .8:
+            elif model_counts["translation"] > 0:
+                reasons.append("translation_chain_disconnected")
+            else:
                 reasons.append("insufficient_static_features")
-            if ground_coverage < .65 and not fixed:
-                reasons.append("ground_support_insufficient")
-            if long_gap or edge_gap:
-                reasons.append("background_gaps")
-            if scale is None and not fixed:
-                reasons.append("scale_unresolved")
-            if anchor is None:
-                reasons.append("subject_anchor_missing")
-            if "stationary_background_drift" in warnings:
-                reasons.append("stationary_background_drift")
-            if not reasons:
-                reasons.append("metric_unobservable")
         world = {
             "status": "observable" if observable else "unobservable",
+            "motion_state": model,
             "reason_codes": reasons,
             "purpose": "background_referenced_camera_and_subject_motion",
             "coordinate_system": "blender_z_up_camera_to_world_quaternion_wxyz",
-            "unit": "m",
-            "frame0_anchor": {"frame": anchor, "origin": "subject_pelvis",
-                              "horizontal_facing": "-Y", "up": "ground_normal_with_level_prior"},
-            "camera_positions": camera.tolist() if observable else None,
-            "camera_quaternions": quaternions if observable else None,
-            "subject_positions": subject.tolist() if observable else None,
+            "unit": "relative" if relative else "m",
+            "camera_valid": trusted.tolist() if observable else None,
+            "frame0_anchor": {"frame": anchor if with_subject else first_valid if observable else 0,
+                              "origin": "subject_pelvis" if with_subject else "initial_camera",
+                              "horizontal_facing": "-Y" if with_subject else "initial_camera_axes", "up": "ground_normal_with_level_prior"},
+            "camera_positions": [p if ok or not relative else None for p, ok in zip(camera.tolist(), trusted)]
+                                if observable else None,
+            "camera_quaternions": [q if ok or not relative else None for q, ok in zip(quaternions, trusted)]
+                                  if observable else None,
+            "subject_positions": subject.tolist() if subject is not None else None,
             "scale_s": float(scale) if metric and observable else None,
             "diagnostics": diagnostics,
         }
@@ -464,10 +476,10 @@ class WorldTrack:
         priors = []
         prefix = np.eye(3)
         nominal = -LEVEL[2]
-        for _, r, state in evidence[:12]:
-            if state and state[0] is not None:
+        for _, r, floor, _ in evidence[:12]:
+            if floor is not None:
                 candidates = [
-                    prefix @ n for attitude, n in state[0][4]
+                    prefix @ n for attitude, n in floor[4]
                     if np.linalg.norm(n) > .98 and (prefix @ n) @ nominal > .86
                     and np.trace(r.T @ attitude) > 2.996
                 ]
@@ -479,43 +491,143 @@ class WorldTrack:
         up = -down
         return np.stack((right, np.cross(up, right), up))
 
-    def chain(self, evidence, initial):
-        centers, attitudes = [np.zeros(3)], [initial]
-        intervals = [0]
-        quality = [True]
-        measured = []
-        for end, rotation, state in evidence:
-            attitude = attitudes[-1]
-            center = centers[-1]
-            plane, near_zero, _ = state or (None, False, False)
-            solution = plane_motion(plane[0], -attitude[2]) if plane is not None else None
-            if solution is not None:
-                planar_rotation, offset = solution
-                height = 1 + center[2]
-                step = -attitude @ planar_rotation.T @ offset * height
-                if np.linalg.norm(step) <= .32*height and height+step[2] > .25:
-                    measured.append(float(np.linalg.norm(offset)))
-                    center = center + step
-                    if not near_zero:
-                        rotation = planar_rotation
-                else:
-                    solution = None
-            if near_zero and solution is None:
-                measured.append(0.)
-            quality.append(near_zero or solution is not None)
-            centers.append(center)
-            attitudes.append(attitude @ rotation.T)
-            intervals.append(end)
+    @staticmethod
+    def gaps(trusted):
+        missing = np.flatnonzero(np.diff(np.r_[False, ~trusted, False].astype(int)))
+        return [list(map(int, (lo, hi-1))) for lo, hi in zip(missing[::2], missing[1::2])]
+
+    @staticmethod
+    def interpolate(intervals, centers, attitudes, quality, measured):
         frames = np.arange(intervals[-1]+1)
         world = np.column_stack([np.interp(frames, intervals, axis) for axis in np.asarray(centers).T])
-        rotations = [initial]
+        rotations = [attitudes[0]]
         trusted = np.ones(len(frames), bool)
         for i, (start, end) in enumerate(zip(intervals, intervals[1:])):
             a, b = attitudes[i:i+2]
             rv = cv2.Rodrigues(a.T @ b)[0]
             rotations.extend(a @ cv2.Rodrigues(rv*(step/(end-start)))[0] for step in range(1, end-start+1))
-            trusted[start+1:end+1] = quality[i+1]
+            trusted[start+1:end+1] = quality[i]
         return world, np.asarray(rotations), trusted, measured
+
+    def chain(self, evidence, initial):
+        centers, attitudes = [np.zeros(3)], [initial]
+        intervals, quality, measured = [0], [], []
+        for end, fallback, floor, motion in evidence:
+            attitude, center = attitudes[-1], centers[-1]
+            rotation = np.eye(3) if motion is None else motion.rotation
+            every_rotation = motion is not None and motion.kind != "translation"
+            solution = plane_motion(floor[0], -attitude[2]) if floor is not None and not every_rotation else None
+            changed = False
+            if solution is not None:
+                planar_rotation, offset = solution
+                height = 1 + center[2]
+                step = -attitude @ planar_rotation.T @ offset * height
+                if np.linalg.norm(step) <= .32*height and height+step[2] > .25:
+                    changed = True
+                    measured.append(float(np.linalg.norm(offset)))
+                    center = center + step
+                    rotation = planar_rotation
+            quality.append(every_rotation or changed)
+            centers.append(center)
+            attitudes.append(attitude @ rotation.T)
+            intervals.append(end)
+        return self.interpolate(intervals, centers, attitudes, quality, measured)
+
+    def relative_chain(self, evidence, initial):
+        intervals = [0]
+        rotations = [initial]
+        selected = []
+        segments = []
+        pixels, old_points, plane = np.empty((0,2)), np.empty((0,3)), None
+        center = np.zeros(3)
+        history = []
+        previous_good = True
+        for (_, a, b), (end, fallback, floor, motion) in zip(self.edges,evidence):
+            attitude = rotations[-1]
+            rotation = np.eye(3) if motion is None else motion.rotation
+            changed = False
+            prior_pixels, prior_points, old_center = pixels, old_points, center
+            reference = fallback if motion is None else motion.rotation
+            if motion is not None and motion.kind == "translation" and motion.offset is None and floor is not None:
+                solution = plane_motion(floor[0], -attitude[2])
+                if solution is not None:
+                    r, offset = solution
+                    motion = Motion("translation", r, motion.residual, motion.inliers,
+                                    offset, -attitude[2], motion.source)
+            if motion is None or motion.kind == "translation":
+                posed = continuing_pose(a,b,pixels,old_points,self.k,reference) if history else None
+                if posed is not None:
+                    r, step, endpoints, depth = posed
+                    travel = np.linalg.norm(step)
+                    if travel <= max(4., 5*np.median(history)):
+                        rotation, pixels, old_points = r, endpoints, depth
+                        center = center-attitude @ rotation.T @ step
+                        history.append(float(travel))
+                        changed = True
+                        # Add fresh depth matches in the already recovered gauge.
+                        if motion is not None and motion.offset is not None:
+                            linked = relative_translation((a,b), motion, self.k, prior_pixels, prior_points,
+                                                          plane, attitude, old_center, True)
+                            if linked is not None and abs(np.linalg.norm(linked[0])-travel) < max(.10, .35*travel):
+                                missing, _ = overlap(linked[1], pixels, 2.)
+                                take = np.ones(len(linked[1]), bool)
+                                take[missing] = False
+                                pixels = np.vstack((pixels, linked[1][take]))
+                                old_points = np.vstack((old_points, linked[2][take]))
+                                plane = linked[3]
+                if not changed and motion is not None and motion.offset is not None:
+                    candidate = relative_translation((a,b), motion, self.k, pixels, old_points,
+                                                     plane, attitude, center, bool(history))
+                    if candidate is not None:
+                        step, new_pixels, new_points, new_plane = candidate
+                        travel = np.linalg.norm(step)
+                        if not history or travel <= max(5., 6*np.median(history)):
+                            pixels, old_points, plane = new_pixels, new_points, new_plane
+                            rotation = motion.rotation
+                            center = center-attitude @ rotation.T @ step
+                            history.append(float(travel))
+                            changed = True
+                    elif not previous_good:
+                        # Reset at a disconnected section; it cannot share a gauge with older motion.
+                        segments.append((selected, history))
+                        pixels, old_points, plane = pixels[:0], old_points[:0], None
+                        center = np.zeros(3)
+                        selected, history = [], []
+                        candidate = relative_translation((a,b), motion, self.k, pixels, old_points,
+                                                         None, attitude, center, False)
+                        if candidate is not None:
+                            step, pixels, old_points, plane = candidate
+                            rotation = motion.rotation
+                            center = center-attitude @ rotation.T @ step
+                            history.append(float(np.linalg.norm(step)))
+                            changed = True
+            if not changed:
+                ids, previous = overlap(a,pixels)
+                pixels, old_points = b[ids], old_points[previous] @ rotation.T
+            previous_good = changed or motion is not None and motion.kind != "translation"
+            selected.append((len(intervals), center, previous_good))
+            rotations.append(attitude @ rotation.T)
+            intervals.append(end)
+        segments.append((selected, history))
+        best, measured = max(segments, key=lambda entry: (
+            min(2,len(entry[1])), sum(point[2] for point in entry[0]), len(entry[1])
+        ))
+        centers = [np.zeros(3)] * len(intervals)
+        quality = [False] * (len(intervals)-1)
+        value = np.zeros(3)
+        for index, position, good in best:
+            centers[index] = value = position
+            quality[index-1] = good
+        if best:
+            for index in range(best[-1][0]+1, len(centers)):
+                centers[index] = value
+        path, attitudes, trusted, measured = self.interpolate(intervals, centers, rotations, quality, measured)
+        trusted[0] = bool(best and best[0][0] == 1 and best[0][2])
+        if best:
+            first_good = next((index for index, _, good in best if good), None)
+            if first_good is not None:
+                trusted[intervals[first_good-1]] = True
+        return path, attitudes, trusted, measured
 
     def scale(self, data, translations, attitudes, pelvis_in_camera, trusted):
         # A standing pelvis intersects the ground-parallel plane at 53% of height.

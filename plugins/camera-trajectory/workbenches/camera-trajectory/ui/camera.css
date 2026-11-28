@@ -176,22 +176,6 @@
   color: var(--wb-muted, #64747d);
   font-size: 0.78rem;
 }
-.camera-transcript {
-  box-sizing: border-box;
-  max-height: 11rem;
-  margin: 0.35rem 1.1rem 1rem;
-  padding: 0.25rem 0 0.25rem 1.3rem;
-  overflow: auto;
-  list-style: decimal;
-  font-size: 0.84rem;
-  overflow-wrap: anywhere;
-}
-.camera-transcript li + li {
-  margin-top: 0.4rem;
-}
-.camera-transcript [data-kind="error"] {
-  color: var(--wb-tone-danger-fg);
-}
 .camera-plot {
   display: block;
   width: 100%;

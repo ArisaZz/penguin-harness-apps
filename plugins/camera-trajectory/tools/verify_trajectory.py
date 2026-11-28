@@ -24,10 +24,12 @@ def verify(path):
     world_status = "unobservable"
     if world is not None:
         if (world["coordinate_system"] != "blender_z_up_camera_to_world_quaternion_wxyz"
-                or world["unit"] != "m"):
+                or world["unit"] not in ("m", "relative")):
             raise ValueError("Unexpected world coordinate system")
         arrays = [world[key] for key in ("camera_positions", "camera_quaternions", "subject_positions")]
-        available = any(value is not None for value in arrays)
+        available = arrays[0] is not None
+        if (arrays[1] is not None) != available or not available and arrays[2] is not None:
+            raise ValueError("World camera and subject paths are inconsistent")
         world_status = "observable" if available else "unobservable"
         if world.get("status", world_status) != world_status:
             raise ValueError("World status contradicts the available paths")
@@ -35,21 +37,31 @@ def verify(path):
             anchor = world["frame0_anchor"]["frame"]
             if not isinstance(anchor, int) or not 0 <= anchor < len(frames):
                 raise ValueError("Invalid world anchor frame")
+            partial = world["unit"] == "relative"
+            if len(arrays[0]) != len(frames) or len(arrays[1]) != len(frames):
+                raise ValueError("Incomplete camera arrays")
+            if any((p is None) != (q is None) for p,q in zip(arrays[0],arrays[1])):
+                raise ValueError("World poses have mismatched gaps")
+            if partial and [p is not None for p in arrays[0]] != world.get("camera_valid"):
+                raise ValueError("Relative path does not match its coverage mask")
             for vectors, dimensions in zip(arrays, (3, 4, 3)):
-                if vectors is None or len(vectors) != len(frames) or any(
-                    len(v) != dimensions or not all(math.isfinite(x) for x in v)
+                if vectors is None:
+                    continue
+                if len(vectors) != len(frames) or any(
+                    v is None or len(v) != dimensions or not all(math.isfinite(x) for x in v)
                     or dimensions == 4 and not math.isclose(sum(x*x for x in v), 1, abs_tol=1e-4)
-                    for v in vectors
+                    for v in vectors if v is not None or not partial
                 ):
                     raise ValueError("Invalid world path")
-            if math.hypot(*arrays[2][anchor]) > 1e-5:
+            anchor_array = arrays[2] if world["frame0_anchor"].get("origin") == "subject_pelvis" else arrays[0]
+            if anchor_array is None or anchor_array[anchor] is None or math.hypot(*anchor_array[anchor]) > 1e-5:
                 raise ValueError("World anchor is not at the origin")
         scale = world["scale_s"]
         if scale is not None and (not math.isfinite(scale) or scale <= 0 or arrays[0] is None):
             raise ValueError("Invalid world scale")
     d = data["diagnostics"]
     summary = {**d, "frames":len(frames), "fps":fps,"intrinsics":data["intrinsics"],
-               "duration_s":len(frames)/fps, "world_status":world_status}
+               "duration_s":len(frames)/fps, "world_status":world_status, "world_unit":world.get("unit") if world else None}
     return summary
 
 

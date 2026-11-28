@@ -22,9 +22,11 @@ function rotate([w, x, y, z], [a, b, c]) {
 export function fitTrajectory(frames, width, height, ground = 0) {
   const low = [0, -0.9, ground];
   const high = [0, 0, 0.9];
-  const points = frames.flatMap(({ position, subjectPosition }) =>
-    subjectPosition ? [position, subjectPosition] : [position],
-  );
+  const points = frames
+    .filter((frame) => frame.position)
+    .flatMap(({ position, subjectPosition }) =>
+      subjectPosition ? [position, subjectPosition] : [position],
+    );
   for (const position of points)
     for (let i = 0; i < 3; i++) {
       low[i] = Math.min(low[i], position[i]);
@@ -134,7 +136,10 @@ function grid(ctx, project, view, frames, width, height, data) {
   ctx.stroke();
   label(
     ctx,
-    t(`Grid ${unit} m · Z up`, `网格 ${unit} m · Z 轴向上`),
+    t(
+      `Grid ${unit} ${data?.lengthUnit ?? "m"} · Z up`,
+      `网格 ${unit} ${data?.lengthUnit ?? "m"} · Z 轴向上`,
+    ),
     [13, height - 12],
     "#9eb7c3",
     0,
@@ -216,7 +221,8 @@ function pelvisMarker(ctx, project, origin) {
 function pathSamples(frames, subject = false) {
   let run = 0;
   return frames.map((frame, i) => {
-    if (i > 0 && frame.shot !== frames[i - 1].shot) run++;
+    if (i > 0 && (frame.shot !== frames[i - 1].shot || !frames[i - 1].position))
+      run++;
     return {
       position: subject ? frame.subjectPosition : frame.position,
       i,
@@ -246,7 +252,9 @@ function drawPath(
         depthBins - 1,
       )
     ];
-  const projected = samples.map((sample) => project(sample.position));
+  const projected = samples.map((sample) =>
+    sample.position ? project(sample.position) : null,
+  );
   const pelvis = project(root);
   const pelvisLayer = pelvis && !isWorld ? bin(pelvis[2]) : null;
   for (let i = 0; i < samples.length; i++) {
@@ -278,8 +286,8 @@ function drawPath(
     ctx.globalAlpha = 1;
     if (layer === pelvisLayer) pelvisMarker(ctx, project, pelvis);
   }
-  const first = projected[0];
-  const last = projected.at(-1);
+  const first = projected.find(Boolean);
+  const last = projected.findLast(Boolean);
   if (isSubject) return projected;
   if (first && last && Math.hypot(first[0] - last[0], first[1] - last[1]) < 17)
     label(ctx, t("Start / End", "起点／终点"), first, "#a6eddf");
@@ -290,10 +298,13 @@ function drawPath(
   return projected;
 }
 
-function cameraMarker(ctx, project, frame, radius) {
+function cameraMarker(ctx, project, frame, radius, isWorld) {
   const center = project(frame.position);
   if (!center) return;
-  const pelvis = project(frame.subjectPosition ?? root);
+  const pelvis =
+    isWorld && !frame.subjectPosition
+      ? null
+      : project(frame.subjectPosition ?? root);
   if (pelvis) {
     if (frame.subjectPosition) {
       ctx.beginPath();
@@ -460,7 +471,9 @@ export function trajectoryView(seek) {
         (sample) => sample.i % stride === 0 || sample.i === samples.length - 1,
       );
       people =
-        data?.isWorld && samples.length ? pathSamples(data.frames, true) : [];
+        data?.hasSubject && samples.length
+          ? pathSamples(data.frames, true)
+          : [];
       peoplePreview = people.filter(
         (sample) => sample.i % stride === 0 || sample.i === people.length - 1,
       );
@@ -526,20 +539,27 @@ export function trajectoryView(seek) {
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.drawImage(scene, 0, 0, width, height);
-    const frame = data?.frames[index];
-    if (frame) cameraMarker(ctx, projection.project, frame, view.radius);
+    const sample = data?.frames[index];
+    const frame = sample?.position ? sample : null;
+    if (frame)
+      cameraMarker(ctx, projection.project, frame, view.radius, data?.isWorld);
     if (shownFrame !== index || !frameText.textContent) {
       shownFrame = index;
       frameText.dataset.frame = total ? String(index) : "";
       frameText.textContent = total
         ? t(`Frame ${index + 1} / ${total}`, `第 ${index + 1} / ${total} 帧`)
         : t("Current frame", "当前帧");
-      const delta = frame?.position.map(
-        (value, i) => value - (frame.subjectPosition ?? root)[i],
-      );
+      if (sample && !frame)
+        frameText.textContent += t(" · pose gap", " · 位姿缺测");
+      const delta =
+        frame && (!data?.isWorld || frame.subjectPosition)
+          ? frame.position.map(
+              (value, i) => value - (frame.subjectPosition ?? root)[i],
+            )
+          : null;
       const range = delta && Math.hypot(...delta);
       const forward = frame && rotate(frame.quaternion, [0, 0, -1]);
-      distance.textContent = frame ? range.toFixed(2) + " m" : "—";
+      distance.textContent = range == null ? "—" : range.toFixed(2) + " m";
       direction.textContent = forward
         ? forward
             .map((v) => (Math.abs(v) < 0.005 ? "0.00" : v.toFixed(2)))

@@ -30,7 +30,6 @@ await bundle.write({ file: entry, format: "esm" });
 await bundle.close();
 await symlink(join(source, "tools"), join(temp, "tools"), "dir");
 const { default: plugin } = await import(pathToFileURL(entry));
-let agentAttempts = 0;
 let dispose;
 const logs = [];
 const storage = join(temp, "data");
@@ -43,10 +42,6 @@ const { api } = plugin.modules.Workbench.create({
         stateDir: storage,
       }),
       log: (message) => logs.push(message),
-      async createSession() {
-        agentAttempts++;
-        throw new Error("No default model configured (browser fixture)");
-      },
     },
   },
   effect: (callback) => {
@@ -111,7 +106,10 @@ try {
   });
   const page = await context.newPage();
   const crashes = [];
-  page.on("pageerror", (error) => crashes.push(error.message));
+  page.on("pageerror", (error) => {
+    crashes.push(error.message);
+    console.error(error.message);
+  });
   await page.goto(origin + "/ui/index.html");
   await page.getByText("Python 依赖已就绪。", { exact: false }).waitFor();
   const submit = async (action) => {
@@ -160,32 +158,22 @@ try {
   const demo = await submit(() =>
     page.getByRole("button", { name: "用示例片段试试" }).click(),
   );
-  assert.equal(demo.query.get("mode"), "local");
+  assert.equal(demo.query.get("mode"), null);
   assert.equal(demo.query.get("blend"), "0");
   await download(demo.id);
-  assert.equal((await completed(demo.id)).mode, "local");
-  assert.equal(agentAttempts, 0);
+  assert.equal((await completed(demo.id)).status, "completed");
+  assert.equal(await page.locator('button[value="agent"]').count(), 0);
+  const retired = await context.request.post(
+    origin + "/api/jobs?mode=agent&name=sample.mp4",
+    {
+      headers: { "content-type": "application/octet-stream" },
+      data: sample,
+    },
+  );
+  assert.equal(retired.status(), 400);
+  assert.equal((await retired.json()).error, "invalid_mode");
 
   const input = page.locator('input[name="movie"]');
-  await input.setInputFiles({
-    name: "agent-sample.mp4",
-    mimeType: "video/mp4",
-    buffer: sample,
-  });
-  const fallback = await submit(() =>
-    page.locator('button[type="submit"][value="agent"]').click(),
-  );
-  assert.equal(fallback.query.get("mode"), "agent");
-  const fallbackJob = await completed(fallback.id);
-  await page
-    .locator(".camera-fallback")
-    .getByText(/已改用本地反求.*Agent 会话.*No default model/)
-    .waitFor();
-  assert.equal(fallbackJob.mode, "local");
-  assert.equal(fallbackJob.agentFallback.stage, "agent-session");
-  assert.equal(agentAttempts, 1);
-  await download(fallback.id);
-
   await input.setInputFiles({
     name: "truncated.mp4",
     mimeType: "video/mp4",
@@ -204,7 +192,7 @@ try {
   assert.equal(failedJob.failure.exitCode, 1);
   assert.deepEqual(crashes, []);
   console.log(
-    "Sample → local trajectory → 3D → JSON, unavailable Agent fallback and subprocess diagnostics verified.",
+    "Sample → local trajectory → 3D → JSON without a model interface, plus subprocess diagnostics, verified.",
   );
 } catch (error) {
   console.error(logs.join("\n"));

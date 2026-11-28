@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from itertools import groupby
 import math
 from pathlib import Path
 import sys
@@ -161,6 +162,14 @@ def linear_keys(obj):
             keyframe.interpolation = "LINEAR"
 
 
+def world_export_indices(positions):
+    # Restrict partial animation to the longest supported contiguous span.
+    spans = (list(group) for valid, group in groupby(
+        range(len(positions)), key=lambda i: positions[i] is not None
+    ) if valid)
+    return max(spans, key=len, default=[])
+
+
 def build(payload,profile,progress=False,*,mode="world"):
     if payload.get("coordinate_system")!="blender_z_up_camera_to_subject_root_quaternion_wxyz":
         raise ValueError("Unsupported trajectory convention")
@@ -169,13 +178,19 @@ def build(payload,profile,progress=False,*,mode="world"):
         world = payload.get("world") or {}
         fields = ("camera_positions","camera_quaternions","subject_positions")
         paths = [world.get(key) for key in fields]
-        if world.get("status") == "unobservable" or any(path is None for path in paths):
+        if world.get("status") == "unobservable" or any(path is None for path in paths[:2]):
             reasons = ", ".join(world.get("reason_codes", [])) or "no world path"
             raise ValueError(f"World motion is unobservable ({reasons}). Use --mode subject for retargeting.")
         if world.get("coordinate_system") != "blender_z_up_camera_to_world_quaternion_wxyz" or any(
-                len(path) != len(frames) for path in paths):
+                len(path) != len(frames) for path in paths if path is not None):
             raise ValueError("Invalid world coordinate system or path length")
         positions, rotations, subjects = paths
+        keep = world_export_indices(positions)
+        if len(keep) != len(frames):
+            frames = [frames[i] for i in keep]
+            positions = [positions[i] for i in keep]
+            rotations = [rotations[i] for i in keep]
+            subjects = [subjects[i] for i in keep] if subjects is not None else None
     else:
         positions = [f["position"] for f in frames]
         rotations = [f["quaternion"] for f in frames]
@@ -189,13 +204,15 @@ def build(payload,profile,progress=False,*,mode="world"):
     data = bpy.data.cameras.new("Recovered camera")
     camera = bpy.data.objects.new("Recovered camera",data)
     bpy.context.collection.objects.link(camera)
-    subject_root = bpy.data.objects.new("Subject path" if mode == "world" else "Subject root", None)
+    root_name = "Subject root" if mode == "subject" else ("Subject path" if subjects is not None else "World origin")
+    subject_root = bpy.data.objects.new(root_name, None)
     bpy.context.collection.objects.link(subject_root)
     subject_root.empty_display_type = "PLAIN_AXES"
     subject_root.empty_display_size = .32
     if mode == "subject":
         camera.parent = subject_root
     scene["camera_trajectory_mode"] = mode
+    scene["camera_trajectory_unit"] = world.get("unit", "m") if mode == "world" else "m"
     camera.rotation_mode = "QUATERNION"
     scene.camera = camera
     scene.render.resolution_x,scene.render.resolution_y = w,h
@@ -238,7 +255,7 @@ def build(payload,profile,progress=False,*,mode="world"):
         linear_keys(subject_root)
     scene.frame_start,scene.frame_end = int(frames[0]["frame"]),int(frames[-1]["frame"])
     scene.frame_set(scene.frame_start)
-    if profile!="none":
+    if profile!="none" and (mode == "subject" or subjects is not None):
         stage(float(payload["subject_height_m"]),profile,subject_root)
     scene.render.engine = "BLENDER_WORKBENCH"
     scene.display.render_aa = "FXAA"
