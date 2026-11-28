@@ -19,7 +19,7 @@ CUDA_VISIBLE_DEVICES="" python tools/track.py \
   --video /path/shot.mp4 --subject-height 1.74 --out /path/job/trajectory.json
 ```
 
-标定帧序列用 `--images /path/images --intrinsics /path/intrinsics.json` 代替 `--video`。帧文件名按时间排序。内参 JSON 写入 `width`、`height`、`fx`、`fy`、`cx`、`cy`、`fps`。视频也可用 `--intrinsics` 覆盖估计值。优先选择连续单镜头，并按可见主体填写身高以锚定米制尺度。
+标定帧序列用 `--images /path/images --intrinsics /path/intrinsics.json` 代替 `--video`。帧文件名按时间排序。内参 JSON 写入 `width`、`height`、`fx`、`fy`、`cx`、`cy`、`fps`。视频也可用 `--intrinsics` 覆盖估计值。固定焦距且已知当前画幅的 35 mm 等效焦距时，在工作台填写该值，或用 `--focal-mm 70`（范围 8–250 mm）。主点取画面中心，留空使用自动估计。优先选择连续单镜头，并按可见主体填写身高以锚定米制尺度。
 
 ## 校验和导出
 

@@ -142,6 +142,7 @@ try {
     assert.equal(file.suggestedFilename(), "trajectory.json");
     assert.equal(json.frames.length, 100);
     assert.equal(json.primary_output, "world");
+    return json;
   };
   const completed = async (id) => {
     const url = origin + "/api/jobs/" + id;
@@ -160,6 +161,7 @@ try {
   );
   assert.equal(demo.query.get("mode"), null);
   assert.equal(demo.query.get("blend"), "0");
+  assert.equal(demo.query.has("focalMm"), false);
   await download(demo.id);
   assert.equal((await completed(demo.id)).status, "completed");
   assert.equal(await page.locator('button[value="agent"]').count(), 0);
@@ -174,6 +176,35 @@ try {
   assert.equal((await retired.json()).error, "invalid_mode");
 
   const input = page.locator('input[name="movie"]');
+  await input.setInputFiles({
+    name: "known-lens.mp4",
+    mimeType: "video/mp4",
+    buffer: sample,
+  });
+  await page.getByRole("spinbutton", { name: /等效焦距/ }).fill("70");
+  const withLens = await submit(() =>
+    page.locator('button[type="submit"][value="local"]').click(),
+  );
+  assert.equal(withLens.query.get("focalMm"), "70");
+  const calibrated = await download(withLens.id);
+  assert.equal(calibrated.diagnostics.lens.source, "supplied-focal");
+  assert.equal(calibrated.diagnostics.lens.focal_mm_equivalent, 70);
+  assert.equal(
+    calibrated.intrinsics.fx,
+    (70 * calibrated.intrinsics.width) / 36,
+  );
+  assert.equal(calibrated.diagnostics.movie_calibration_cpu_ms, 0);
+  await page.getByText(/已使用输入的等效焦距/).waitFor();
+  const invalidLens = await context.request.post(
+    origin + "/api/jobs?name=sample.mp4&focalMm=NaN",
+    {
+      headers: { "content-type": "application/octet-stream" },
+      data: sample,
+    },
+  );
+  assert.equal(invalidLens.status(), 400);
+  assert.equal((await invalidLens.json()).error, "invalid_focal");
+
   await input.setInputFiles({
     name: "truncated.mp4",
     mimeType: "video/mp4",
@@ -192,7 +223,7 @@ try {
   assert.equal(failedJob.failure.exitCode, 1);
   assert.deepEqual(crashes, []);
   console.log(
-    "Sample → local trajectory → 3D → JSON without a model interface, plus subprocess diagnostics, verified.",
+    "Model-free example → 3D → JSON, supplied focal length, and subprocess diagnostics verified.",
   );
 } catch (error) {
   console.error(logs.join("\n"));

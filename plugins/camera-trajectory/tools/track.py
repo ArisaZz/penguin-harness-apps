@@ -105,8 +105,16 @@ def video_open(path):
                       "cx":w/2,"cy":h/2,"fps":fps,"estimated":True}
 
 
-def movie_open(path):
+def movie_open(path, focal_mm=None):
     images,k = video_open(path)
+    if focal_mm is not None:
+        focal = focal_mm*k["width"]/36
+        k.update(fx=focal,fy=focal,estimated=False)
+        k["_lens"] = ({
+            "source":"supplied-focal", "confidence":None, "focal_mm_equivalent":focal_mm,
+            "principal_point_estimated":False, "principal_x_px":k["cx"], "principal_y_px":k["cy"],
+        },0.,0.)
+        return images,k
     cpu,wall = process_time_ns(),perf_counter_ns()
     calibrated,details = calibrate_video(path,k["width"],k["height"])
     k.update(calibrated)
@@ -391,12 +399,18 @@ def main():
     group.add_argument("--images",type=Path)
     group.add_argument("--video",type=Path)
     p.add_argument("--intrinsics",type=Path)
+    p.add_argument("--focal-mm",type=float,help="Known 35 mm equivalent focal length for video tracking")
     p.add_argument("--subject-height",type=float)
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--variant",choices=("baseline","ground","silhouette","smooth","axes","pose","axes-pose","movie","movie-generic","movie-dense",*PRECISION_VARIANTS))
     p.add_argument("--max-frames",type=int)
     p.add_argument("--progress",action="store_true",help="Emit workbench stage progress to stderr")
     args = p.parse_args()
+    if args.focal_mm is not None:
+        if not args.video or args.intrinsics or args.variant not in (None,"movie"):
+            p.error("--focal-mm requires movie tracking with --video and no --intrinsics")
+        if not 8 <= args.focal_mm <= 250:
+            p.error("--focal-mm must be between 8 and 250")
     if args.progress:
         progress.enable(args.max_frames)
     if args.images:
@@ -405,7 +419,7 @@ def main():
         images,k = image_reader(args.images),{}
     else:
         use_auto = args.intrinsics is None and args.variant in (None,"movie")
-        images,k = (movie_open if use_auto else video_open)(args.video)
+        images,k = movie_open(args.video,args.focal_mm) if use_auto else video_open(args.video)
     if args.intrinsics:
         k.update(json.loads(args.intrinsics.read_text()))
         k["estimated"] = False

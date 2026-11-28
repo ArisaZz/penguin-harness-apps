@@ -55,6 +55,10 @@ const errors = {
     "Enter a height between 0.5 and 2.5 m.",
     "请输入 0.5–2.5 米的主体身高。",
   ),
+  invalid_focal: t(
+    "Enter a 35 mm equivalent focal length from 8 to 250 mm, or leave it blank.",
+    "请输入 8–250 mm 的 35 mm 等效焦距，或留空自动估计。",
+  ),
   clip_too_long: t(
     "Please use a clip of up to 3,000 frames.",
     "请使用不超过 3,000 帧的片段。",
@@ -152,6 +156,22 @@ const variant = node(
   node("option", { value: "movie" }, t("Movie tracking", "电影跟踪")),
 );
 const videoField = field(t("Video file", "视频文件"), file);
+const focal = node("input", {
+  type: "number",
+  name: "focalMm",
+  min: "8",
+  max: "250",
+  step: "any",
+  placeholder: t("Automatic", "自动估计"),
+  title: t(
+    "Use the recorded 35 mm equivalent focal length for this framing.",
+    "填写当前画幅对应的 35 mm 等效焦距。",
+  ),
+});
+const focalField = field(
+  t("35 mm equivalent focal length (optional)", "35 mm 等效焦距（可选，mm）"),
+  focal,
+);
 const sourceHint = hint("");
 const fileInfo = node("p", { className: "camera-file-info", role: "status" });
 const pngFields = node(
@@ -167,6 +187,8 @@ const pngFields = node(
 function changeSource() {
   const png = sourceType.value === "png";
   videoField.hidden = png;
+  focalField.hidden = png;
+  focal.disabled = png;
   pngFields.hidden = !png;
   if (height.value === (png ? "1.74" : "1.65"))
     height.value = png ? "1.65" : "1.74";
@@ -421,6 +443,7 @@ const upload = node(
       ),
     ),
     videoField,
+    focalField,
     pngFields,
     fileInfo,
   ),
@@ -790,6 +813,7 @@ async function loadExample() {
       new File([bytes], "example-orbit.mp4", { type: "video/mp4" }),
     ]);
     sourceType.value = "video";
+    focal.value = "";
     height.value = "1.65";
     changeSource();
     height.value = "1.65";
@@ -1045,12 +1069,14 @@ async function submitInput(exportBlend) {
       }
       sequence.value = calibration.value = "";
     } else {
+      if (focal.value) query.set("focalMm", focal.value);
       job = await api("jobs?" + query, {
         method: "POST",
         headers,
         body: movie,
       });
       file.value = "";
+      focal.value = "";
     }
     jobs = [job, ...jobs.filter((other) => other.id !== job.id)];
     void updateFileInfo();
@@ -1144,15 +1170,20 @@ function displayMetrics(job) {
       );
   if (summary.lens) {
     const lens = summary.lens;
+    const supplied = lens.source === "supplied-focal";
     for (const [label, value] of [
       [
         t("Equivalent focal length", "等效焦距"),
         format(lens.focal_mm_equivalent, 1, "mm"),
       ],
-      [
-        t("Focal estimate confidence", "焦距估计可信度"),
-        percent(lens.confidence),
-      ],
+      ...(supplied
+        ? []
+        : [
+            [
+              t("Focal estimate confidence", "焦距估计可信度"),
+              percent(lens.confidence),
+            ],
+          ]),
     ])
       metrics.append(
         node("div", {}, node("dt", {}, label), node("dd", {}, value)),
@@ -1170,6 +1201,10 @@ function displayMetrics(job) {
         "Ground evidence was insufficient. Using the 35 mm default.",
         "地面证据不足，使用默认 35 mm。",
       ),
+      "supplied-focal": t(
+        "The supplied equivalent focal length was used.",
+        "已使用输入的等效焦距。",
+      ),
     };
     quality.textContent =
       descriptions[lens.source] ?? descriptions["default-35mm"];
@@ -1179,10 +1214,12 @@ function displayMetrics(job) {
           ` 主点估计为 ${lens.principal_x_px.toFixed(1)}、${lens.principal_y_px.toFixed(1)} px。`,
         )
       : t(" The principal point uses the image center.", " 主点取画面中心。");
-    quality.title = t(
-      "Confidence reflects agreement across sampled views of the floor.",
-      "可信度表示抽样帧之间地面观测的一致程度。",
-    );
+    if (supplied) quality.removeAttribute("title");
+    else
+      quality.title = t(
+        "Confidence reflects agreement across sampled views of the floor.",
+        "可信度表示抽样帧之间地面观测的一致程度。",
+      );
   } else quality.removeAttribute("title");
   actions.append(
     link(t("Trajectory JSON", "轨迹 JSON"), job.id, "trajectory?download=1"),

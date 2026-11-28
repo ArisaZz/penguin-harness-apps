@@ -49,7 +49,7 @@ blender -b --python-exit-code 1 -P tools/blender_export.py -- \
   --mode world --trajectory /path/trajectory.json --blend /path/camera-world.blend
 ```
 
-To track a video, use `--video /path/shot.mp4`. Intrinsics can be supplied for either input and use image dimensions, `fx/fy/cx/cy`, and `fps`. `primary_output` identifies `world` as the primary output. It holds metric camera positions, `wxyz` quaternions, and subject positions. The first reliable pelvis anchors the origin and its horizontal forward direction defines −Y. Both modes use Blender Z-up and camera-local −Z forward. When `status` is `unobservable`, the metric world arrays are `null`. `subject_relative` describes the root `frames` used for task evaluation and retargeting. Each pose is anchored at the corresponding pelvis.
+To track a video, use `--video /path/shot.mp4`. For a fixed lens with a known 35 mm equivalent focal length for this framing, enter it in the workbench video form (8–250 mm) or pass `--focal-mm 70`. This uses the image center as the principal point. Leave the field blank for automatic calibration. Full intrinsics can be supplied for either input and use image dimensions, `fx/fy/cx/cy`, and `fps`. `primary_output` identifies `world` as the primary output. It holds metric camera positions, `wxyz` quaternions, and subject positions. The first reliable pelvis anchors the origin and its horizontal forward direction defines −Y. Both modes use Blender Z-up and camera-local −Z forward. When `status` is `unobservable`, the metric world arrays are `null`. `subject_relative` describes the root `frames` used for task evaluation and retargeting. Each pose is anchored at the corresponding pelvis.
 
 Calibrated input defaults to `views-review`, which combines body landmarks and full background rotation. A dynamic head and chest target provides a weak orientation constraint, while ground geometry and foot contact help recover metric scale. Uncalibrated video defaults to `movie`. The landmark model was trained on procedural characters. The calibrated image path assumes a 1.65 m subject by default. Adjust it with `--subject-height`.
 
@@ -63,19 +63,20 @@ docker run --rm --network none -v /path/job:/job camera-trajectory-cpu \
 
 ## Measurements
 
-The frozen candidate ran once on holdout-v6. Both entry points used the same 20 clips and 2,500 frames across seven fixed focal lengths from 24 to 85 mm. CPU timing used one logical core and single-threaded OpenCV.
+The frozen versions ran on the same 20 new holdout-v7 clips and 2,500 frames, covering seven fixed focal lengths from 24 to 85 mm. Timing used one logical CPU core and single-threaded OpenCV. Calibrated image and automatic video errors matched the prior implementation clip for clip.
 
-| Entry point | Clips | ATE cm | RotErr ° | RPE | CPU ms/frame |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Formal benchmark · PNG + intrinsics (`views-review`) | 20 | 30.31 | 5.87 | 4.72 | 8.48 |
-| Convenience input · uncalibrated MP4 (`movie`) | 20 | 56.55 | 6.72 | 5.79 | 10.37 |
+| Entry point | ATE cm | RotErr ° | RPE | CPU ms/frame |
+|---|---:|---:|---:|---:|
+| Calibrated PNG + intrinsics | 34.81 | 6.75 | 4.99 | 8.42 |
+| Default automatic video | 96.67 | 16.91 | 11.65 | 9.45 |
+| Video with correct equivalent focal length | 92.45 | 16.12 | 12.43 | 7.50 |
 
-Both entry points met the 20 ms budget. The calibrated path missed the 15 cm and 3° targets, and video missed the 40 cm target. [Results by case](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v6-results.md)
+All three paths met the 20 ms budget. ATE and calibrated rotation error missed the previous precision targets. [Paired results and subsets](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v7-results.md)
 
 ## Limitations
 
-- Video estimates focal length first from ground vanishing directions, then from repeated square floor tiles. Holdout-v6 accepted 8/20 estimates. The other 12 used the 35 mm default. All 70 mm fast dollies and 85 mm close-ups used the default, contributing substantial error. The workbench reports the estimate source and confidence.
-- All ten reference films used the default. Their subject-relative and world poses matched the previous implementation frame for frame. The focal method improved video ATE on two development sets. Real-footage accuracy gains remain unverified.
-- For simultaneous camera and target motion, mean unaligned position RMSE was 62.57 cm with calibration and 66.30 cm with video. Both paths produced 2/99 false-visible frames during complete occlusion. Prefer calibrated PNG sequences for metric work and inspect intervals with strong perspective or occlusion.
+- Automatic video fell back to 35 mm on 13/20 clips. Supplying the correct focal length improved video ATE by 4.22 cm and increased RPE by 0.78 on the paired data. The two 85 mm close-ups regressed from 107.39 to 188.59 cm on average. Check depth and direction when the body is cropped.
+- With simultaneous camera and target motion, mean unaligned position RMSE was 88.95 cm with calibrated frames and 297.54 cm with default video. All paths produced 0/62 false-visible frames in fully occluded intervals. Long gaps still lack direct evidence for subject scale.
+- Default trajectories on the ten film clips matched the previous release frame for frame. The precision impact of supplied focal length was measured on synthetic footage. V6 and v7 used different scene seeds.
 
 [Historical source and Blender proxy comparisons](docs/film-preview.jpg)

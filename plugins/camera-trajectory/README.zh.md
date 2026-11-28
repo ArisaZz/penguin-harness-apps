@@ -55,7 +55,7 @@ blender -b --python-exit-code 1 -P tools/blender_export.py -- \
   --mode world --trajectory /path/trajectory.json --blend /path/camera-world.blend
 ```
 
-视频输入使用 `--video /path/shot.mp4`，可与 `--intrinsics` 同用。内参包括像素尺寸、`fx/fy/cx/cy` 和 `fps`。`primary_output` 将 `world` 标为主输出，包含米制机位、`wxyz` 四元数和人物轨迹。首帧可靠骨盆锚定原点，其水平前向为 −Y。两套坐标都采用 Blender Z 向上、相机局部 −Z 朝前。世界系证据不足时，`status` 为 `unobservable`，路径为 `null`。`subject_relative` 说明历史 `frames` 的任务验收与重拍用途，以每帧骨盆为原点。
+视频输入使用 `--video /path/shot.mp4`。固定焦距且已知当前画幅的 35 mm 等效焦距时，可在工作台视频表单填写（8–250 mm），或在命令行加 `--focal-mm 70`。留空自动估计。该选项使用画面中心主点。可用 `--intrinsics` 提供完整标定。内参包括像素尺寸、`fx/fy/cx/cy` 和 `fps`。`primary_output` 将 `world` 标为主输出，包含米制机位、`wxyz` 四元数和人物轨迹。首帧可靠骨盆锚定原点，其水平前向为 −Y。两套坐标都采用 Blender Z 向上、相机局部 −Z 朝前。世界系证据不足时，`status` 为 `unobservable`，路径为 `null`。`subject_relative` 说明历史 `frames` 的任务验收与重拍用途，以每帧骨盆为原点。
 
 标定输入默认使用 `views-review`，结合人体地标与背景的完整旋转估计朝向，以动态头胸目标作弱约束。地面几何和足部接触提供米制尺度证据。无内参视频默认使用 `movie`。地标模型在程序化人形上训练。标定帧的默认身高为 1.65 m，可用 `--subject-height` 覆盖。
 
@@ -69,19 +69,20 @@ docker run --rm --network none -v /path/job:/job camera-trajectory-cpu \
 
 ## 指标
 
-冻结候选在新 holdout-v6 上只验收一次。两个入口用同批 20 段、2,500 帧，七档固定焦距覆盖 24–85 mm。计时使用单逻辑核，OpenCV 单线程。
+冻结后在新 holdout-v7 配对验收 20 段、2,500 帧。20 段覆盖 24–85 mm 七档定焦，CPU 绑单逻辑核，OpenCV 单线程。正式入口和默认视频的误差与同批旧版逐段一致。
 
-| 入口 | 段数 | ATE cm | RotErr ° | RPE | CPU ms/帧 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 正式入口 · PNG + 内参 (`views-review`) | 20 | 30.31 | 5.87 | 4.72 | 8.48 |
-| 视频入口 · 无内参 MP4 (`movie`) | 20 | 56.55 | 6.72 | 5.79 | 10.37 |
+| 入口 | ATE cm | RotErr ° | RPE | CPU ms/帧 |
+|---|---:|---:|---:|---:|
+| 正式 · PNG + 内参 | 34.81 | 6.75 | 4.99 | 8.42 |
+| 默认 · 自动视频 | 96.67 | 16.91 | 11.65 | 9.45 |
+| 视频 · 提供正确等效焦距 | 92.45 | 16.12 | 12.43 | 7.50 |
 
-两入口均在 20 ms 内。正式入口未达 15 cm／3°，视频未达 40 cm。[逐类结果](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v6-results.md)
+三个入口均满足 20 ms，ATE 和正式入口的旋转误差仍未达到此前的精度目标。[验证及子集](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v7-results.md)
 
 ## 局限
 
-- 视频先用地面消失线估焦距，证据不足时尝试跨帧一致的方形地砖约束。v6 采用估计焦距 8/20 段，12 段回退 35 mm。70 mm 快推轨和 85 mm 特写缺少足够地面几何，仍是主要误差来源。自检卡片显示来源、可信度和回退状态。
-- 十段参考电影均回退到 35 mm，焦距更新前后的骨盆系及世界系结果逐帧一致。两组训练对照观察到方砖策略改善视频 ATE，真实影片精度改善仍待验证。
-- 同动两段未对齐位置 RMSE 为正式入口 62.57 cm、视频 66.30 cm。完全遮挡两入口均为 2/99 帧误报。精确米制用途优先选标定 PNG 序列，并核对强透视和遮挡区间。
+- v7 自动视频有 13/20 段回退 35 mm。已知等效焦距在同批视频的平均 ATE 改善 4.22 cm，RPE 增加 0.78。两个 85 mm 特写的平均 ATE 从 107.39 升到 188.59 cm。主体裁切时仍需核对深度和朝向。
+- 正式入口的两段同动平均未对齐位置 RMSE 为 88.95 cm，默认视频为 297.54 cm。三个入口完全遮挡均为 0/62 帧误报。持续无主体观测时尺度仍缺少直接约束。
+- 十段真片的默认轨迹逐帧一致，已知焦距的精度收益目前以合成片为证据。v6 与 v7 使用不同种子，跨折差值不代表前后改进。
 
 [十段真片逐项复核](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/movie-lens-results.md) · [原片与 Blender 代理的历史对照](docs/film-preview.jpg)

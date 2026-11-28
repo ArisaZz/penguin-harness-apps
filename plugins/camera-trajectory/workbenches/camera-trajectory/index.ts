@@ -89,8 +89,12 @@ interface Summary {
   shots: number;
   intrinsics: { estimated?: boolean; width: number; height: number };
   lens?: {
-    source: "ground-vanishing-points" | "square-tile-grid" | "default-35mm";
-    confidence: number;
+    source:
+      | "ground-vanishing-points"
+      | "square-tile-grid"
+      | "default-35mm"
+      | "supplied-focal";
+    confidence: number | null;
     focal_mm_equivalent: number;
     principal_point_estimated: boolean;
     principal_x_px: number;
@@ -103,6 +107,7 @@ interface Job {
   name: string;
   createdAt: string;
   height: number;
+  focalMm?: number;
   container: Container | "png";
   variant?: Variant;
   frameCount?: number;
@@ -441,7 +446,13 @@ export default {
                   "--variant",
                   job.variant!,
                 ]
-              : ["--video", path.join(dir, "input." + job.container)]),
+              : [
+                  "--video",
+                  path.join(dir, "input." + job.container),
+                  ...(job.focalMm === undefined
+                    ? []
+                    : ["--focal-mm", String(job.focalMm)]),
+                ]),
             "--subject-height",
             String(job.height),
             "--max-frames",
@@ -807,6 +818,15 @@ export default {
             if (!Number.isFinite(height) || height < 0.5 || height > 2.5) {
               return { status: 400, body: { error: "invalid_height" } };
             }
+            const focalMm =
+              request.query.focalMm === undefined
+                ? undefined
+                : Number(request.query.focalMm);
+            if (
+              focalMm !== undefined &&
+              (!Number.isFinite(focalMm) || focalMm < 8 || focalMm > 250)
+            )
+              return { status: 400, body: { error: "invalid_focal" } };
             const blendMode = readBlendMode(request.query.blendMode);
             if (!blendMode)
               return { status: 400, body: { error: "invalid_blend_mode" } };
@@ -818,6 +838,7 @@ export default {
               name: name || "video",
               container,
               height,
+              focalMm,
               status: "queued",
               blends: newBlends(
                 request.query.blend === "1" ? blendMode : undefined,
