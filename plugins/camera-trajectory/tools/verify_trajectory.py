@@ -21,12 +21,17 @@ def verify(path):
                 not math.isclose(sum(v*v for v in q),1,abs_tol=1e-4)):
             raise ValueError(f"Invalid pose at frame {i}")
     world = data.get("world")
+    world_status = "unobservable"
     if world is not None:
         if (world["coordinate_system"] != "blender_z_up_camera_to_world_quaternion_wxyz"
                 or world["unit"] != "m"):
             raise ValueError("Unexpected world coordinate system")
         arrays = [world[key] for key in ("camera_positions", "camera_quaternions", "subject_positions")]
-        if any(value is not None for value in arrays):
+        available = any(value is not None for value in arrays)
+        world_status = "observable" if available else "unobservable"
+        if world.get("status", world_status) != world_status:
+            raise ValueError("World status contradicts the available paths")
+        if available:
             anchor = world["frame0_anchor"]["frame"]
             if not isinstance(anchor, int) or not 0 <= anchor < len(frames):
                 raise ValueError("Invalid world anchor frame")
@@ -44,7 +49,7 @@ def verify(path):
             raise ValueError("Invalid world scale")
     d = data["diagnostics"]
     summary = {**d, "frames":len(frames), "fps":fps,"intrinsics":data["intrinsics"],
-               "duration_s":len(frames)/fps}
+               "duration_s":len(frames)/fps, "world_status":world_status}
     return summary
 
 

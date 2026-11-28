@@ -372,7 +372,12 @@ class WorldTrack:
             diagnostics["initial_right_travel_m"] = float(lateral[-1])
             diagnostics["lateral_excursion_m"] = float(np.ptp(lateral))
             travel = np.linalg.norm(np.diff(camera, axis=0), axis=1).sum()
+            subject_travel = float(np.linalg.norm(np.diff(subject, axis=0), axis=1).sum())
             diagnostics["integrated_camera_travel_m"] = float(travel)
+            diagnostics["integrated_subject_travel_m"] = subject_travel
+            diagnostics["camera_net_displacement_m"] = float(movement[-1])
+            diagnostics["subject_net_displacement_m"] = float(np.linalg.norm(subject[-1]-subject[0]))
+            diagnostics["camera_to_subject_travel_ratio"] = float(travel/subject_travel) if subject_travel > 1e-6 else None
             diagnostics["net_over_path_length_ratio"] = float(movement[-1]/travel) if travel > .001 else None
             forward_directions = -world_r[:, :, 2]
             yaw_angles = np.unwrap(np.arctan2(forward_directions[:, 1], forward_directions[:, 0]))
@@ -397,18 +402,61 @@ class WorldTrack:
             diagnostics["confidence"] = "low"
             if anchor is None:
                 warnings.append("subject_anchor_missing")
+        observable = camera is not None and diagnostics["confidence"] != "low"
+        reasons = []
+        if not observable:
+            if camera is not None:
+                diagnostics["camera_state"] = "translation_unresolved"
+                for key in (
+                    "world_jumps", "world_subject_jumps", "world_high_frequency",
+                    "world_excursion_m", "world_to_root_excursion_ratio", "trend_speed_mps",
+                    "integrated_camera_travel_m", "integrated_subject_travel_m",
+                    "camera_net_displacement_m", "subject_net_displacement_m",
+                    "camera_to_subject_travel_ratio", "initial_view_axis_travel_m",
+                    "initial_right_travel_m", "lateral_excursion_m", "subject_range_change_m",
+                    "net_over_path_length_ratio", "net_yaw_deg", "view_axis_forward_fraction",
+                ):
+                    diagnostics[key] = None
+                diagnostics["same_cadence_high_frequency"]["world"] = None
+            if self.cut:
+                reasons.append("shot_cut")
+            if diagnostics["static_feature_count_p50"] < 16 or rotation_coverage < .8:
+                reasons.append("insufficient_static_features")
+            if ground_coverage < .65 and not fixed:
+                reasons.append("ground_support_insufficient")
+            if long_gap or edge_gap:
+                reasons.append("background_gaps")
+            if scale is None and not fixed:
+                reasons.append("scale_unresolved")
+            if anchor is None:
+                reasons.append("subject_anchor_missing")
+            if "stationary_background_drift" in warnings:
+                reasons.append("stationary_background_drift")
+            if not reasons:
+                reasons.append("metric_unobservable")
         world = {
+            "status": "observable" if observable else "unobservable",
+            "reason_codes": reasons,
+            "purpose": "background_referenced_camera_and_subject_motion",
             "coordinate_system": "blender_z_up_camera_to_world_quaternion_wxyz",
             "unit": "m",
             "frame0_anchor": {"frame": anchor, "origin": "subject_pelvis",
                               "horizontal_facing": "-Y", "up": "ground_normal_with_level_prior"},
-            "camera_positions": camera.tolist() if camera is not None else None,
-            "camera_quaternions": quaternions,
-            "subject_positions": subject.tolist() if subject is not None else None,
-            "scale_s": float(scale) if metric else None,
+            "camera_positions": camera.tolist() if observable else None,
+            "camera_quaternions": quaternions if observable else None,
+            "subject_positions": subject.tolist() if observable else None,
+            "scale_s": float(scale) if metric and observable else None,
             "diagnostics": diagnostics,
         }
+        data["primary_output"] = "world"
         data["world"] = world
+        data["subject_relative"] = {
+            "poses": "frames",
+            "coordinate_system": data.get("coordinate_system", "blender_z_up_camera_to_subject_root_quaternion_wxyz"),
+            "unit": "m",
+            "purpose": "task_evaluation_and_retargeting",
+            "anchor": {"origin": "subject_pelvis_each_frame", "horizontal_facing": "-Y", "up": "+Z"},
+        }
 
     @staticmethod
     def initial_attitude(evidence):

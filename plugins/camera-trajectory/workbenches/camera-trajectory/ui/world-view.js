@@ -2,7 +2,22 @@ import { button, node, t } from "./desk-kit.js";
 
 export function worldPreview(data) {
   const world = data?.world;
-  if (!world?.camera_positions) return null;
+  if (!world?.camera_positions || world.status === "unobservable") return null;
+  const pathLength = (points) =>
+    points
+      .slice(1)
+      .reduce(
+        (total, point, i) =>
+          total + Math.hypot(...point.map((v, j) => v - points[i][j])),
+        0,
+      );
+  const { diagnostics: d } = world;
+  const cameraTravel =
+    d.integrated_camera_travel_m ?? pathLength(world.camera_positions);
+  const subjectTravel =
+    d.integrated_subject_travel_m ?? pathLength(world.subject_positions);
+  const net = (points) =>
+    Math.hypot(...points.at(-1).map((v, j) => v - points[0][j]));
   return {
     frames: data.frames.map((frame, i) => ({
       frame: frame.frame,
@@ -12,7 +27,11 @@ export function worldPreview(data) {
       subjectPosition: world.subject_positions[i],
     })),
     isWorld: true,
-    jumps: world.diagnostics.world_jumps.concat(
+    cameraTravel,
+    subjectTravel,
+    cameraNet: d.camera_net_displacement_m ?? net(world.camera_positions),
+    subjectNet: d.subject_net_displacement_m ?? net(world.subject_positions),
+    jumps: (world.diagnostics.world_jumps ?? []).concat(
       world.diagnostics.world_subject_jumps ?? [],
     ),
     ground: -0.53 * data.subject_height_m,
@@ -52,6 +71,18 @@ const warnings = {
     "Short gaps in background tracking are interpolated.",
     "背景跟踪的短时空缺由插值补齐。",
   ),
+  insufficient_static_features: t(
+    "Too few verified static features, or limited distribution across the frame.",
+    "有效静态特征不足，或在画面中分布过窄。",
+  ),
+  ground_support_insufficient: t(
+    "Too few intervals have reliable ground constraints.",
+    "具备可靠地面约束的区间太少。",
+  ),
+  scale_unresolved: t(
+    "The subject observations could not establish metric scale.",
+    "人体观测不足以确定米制尺度。",
+  ),
   subject_anchor_missing: t(
     "No reliable pelvis was available to anchor the world origin.",
     "没有可靠的骨盆观测可用作世界原点。",
@@ -77,6 +108,28 @@ const fixed = (value, digits = 2) =>
 const percent = (value) =>
   value == null ? "—" : (100 * value).toFixed(0) + "%";
 
+export function unavailableWorld(data) {
+  const world = data.world;
+  if (!world)
+    return t(
+      "This job predates world tracking. Track the clip again to check world motion.",
+      "这份历史任务缺少世界系数据。重新反求可检查世界运动。",
+    );
+  const d = world.diagnostics;
+  const reasons =
+    world.reason_codes ??
+    d.warnings.filter((key) => key !== "estimated_intrinsics");
+  const evidence = t(
+    `Weak-texture area ${percent(d.weak_texture_fraction)}, usable ground coverage ${percent(d.ground_coverage)}, median static features ${fixed(d.static_feature_count_p50, 0)} per interval.`,
+    `低纹理面积 ${percent(d.weak_texture_fraction)}，地面约束覆盖 ${percent(d.ground_coverage)}，每区间静态点中位数 ${fixed(d.static_feature_count_p50, 0)}。`,
+  );
+  return [
+    t("World motion is unobservable.", "世界系不可解。"),
+    ...reasons.map((key) => warnings[key]).filter(Boolean),
+    evidence,
+  ].join(" ");
+}
+
 export function worldDiagnostics(seek) {
   const element = node("section", {
     className: "camera-world-check",
@@ -97,9 +150,11 @@ export function worldDiagnostics(seek) {
     title.dataset.confidence = d.confidence;
     summary.textContent = states[d.camera_state] ?? "";
     notices.replaceChildren(
-      ...d.warnings.map((key) => node("li", {}, warnings[key] ?? key)),
+      ...[...new Set([...d.warnings, ...(data.world.reason_codes ?? [])])].map(
+        (key) => node("li", {}, warnings[key] ?? key),
+      ),
     );
-    notices.hidden = !d.warnings.length;
+    notices.hidden = !notices.children.length;
     const distribution = d.feature_band_counts;
     const total = distribution.upper + distribution.middle + distribution.lower;
     const root = d.same_cadence_high_frequency?.root;

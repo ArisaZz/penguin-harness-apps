@@ -1,7 +1,7 @@
 {
   "name": "@penguinharness/camera-trajectory",
   "version": "0.1.0",
-  "description": "Recover a subject-relative Blender camera track from video on local CPU.",
+  "description": "Recover world camera and subject motion from video and export to Blender on local CPU.",
   "license": "Apache-2.0",
   "author": {
     "name": "Prism-Shadow",

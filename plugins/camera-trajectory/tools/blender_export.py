@@ -121,12 +121,15 @@ def proxy_aircraft(length):
         block("Skid",(x,-.02*length,-.13*length),(.022*length,.37*length,.024*length),dark)
 
 
-def stage(h,profile):
-    if profile=="aircraft":
+def stage(h,profile,subject_root):
+    existing = set(bpy.context.collection.objects)
+    if profile == "aircraft":
         proxy_aircraft(h)
-        return
-    proxy_person(h,profile)
-    if profile=="swing":
+    else:
+        proxy_person(h,profile)
+    for obj in set(bpy.context.collection.objects) - existing:
+        obj.parent = subject_root
+    if profile in ("aircraft","swing"):
         return
     ground = -.55*h if profile=="human" else -.52*h
     mesh = bpy.data.meshes.new("Stage grid")
@@ -150,10 +153,33 @@ def report_export(enabled,percent):
         print("CAMERA_PROGRESS " + json.dumps({"phase":"export","percent":percent}),flush=True)
 
 
-def build(payload,profile,progress=False):
+def linear_keys(obj):
+    animation = obj.animation_data
+    slot = animation.action_slot if bpy.app.version >= SLOTTED_ACTION_VERSION else None
+    for fcurve in action_fcurves(animation.action, slot=slot):
+        for keyframe in fcurve.keyframe_points:
+            keyframe.interpolation = "LINEAR"
+
+
+def build(payload,profile,progress=False,*,mode="world"):
     if payload.get("coordinate_system")!="blender_z_up_camera_to_subject_root_quaternion_wxyz":
         raise ValueError("Unsupported trajectory convention")
     frames = payload["frames"]
+    if mode == "world":
+        world = payload.get("world") or {}
+        fields = ("camera_positions","camera_quaternions","subject_positions")
+        paths = [world.get(key) for key in fields]
+        if world.get("status") == "unobservable" or any(path is None for path in paths):
+            reasons = ", ".join(world.get("reason_codes", [])) or "no world path"
+            raise ValueError(f"World motion is unobservable ({reasons}). Use --mode subject for retargeting.")
+        if world.get("coordinate_system") != "blender_z_up_camera_to_world_quaternion_wxyz" or any(
+                len(path) != len(frames) for path in paths):
+            raise ValueError("Invalid world coordinate system or path length")
+        positions, rotations, subjects = paths
+    else:
+        positions = [f["position"] for f in frames]
+        rotations = [f["quaternion"] for f in frames]
+        subjects = None
     k = payload["intrinsics"]
     fps = float(payload["fps"])
     w,h = int(k["width"]),int(k["height"])
@@ -163,6 +189,13 @@ def build(payload,profile,progress=False):
     data = bpy.data.cameras.new("Recovered camera")
     camera = bpy.data.objects.new("Recovered camera",data)
     bpy.context.collection.objects.link(camera)
+    subject_root = bpy.data.objects.new("Subject path" if mode == "world" else "Subject root", None)
+    bpy.context.collection.objects.link(subject_root)
+    subject_root.empty_display_type = "PLAIN_AXES"
+    subject_root.empty_display_size = .32
+    if mode == "subject":
+        camera.parent = subject_root
+    scene["camera_trajectory_mode"] = mode
     camera.rotation_mode = "QUATERNION"
     scene.camera = camera
     scene.render.resolution_x,scene.render.resolution_y = w,h
@@ -180,30 +213,33 @@ def build(payload,profile,progress=False):
     data.clip_end = 1000
     previous = -1
     last_percent = -1
-    for index,f in enumerate(frames):
+    for index,(f, xyz, rotation) in enumerate(zip(frames, positions, rotations)):
         at = int(f["frame"])
-        q = Quaternion(f["quaternion"])
-        xyz = f["position"]
+        q = Quaternion(rotation)
         if at<=previous or not all(math.isfinite(x) for x in (*xyz,*q)) or abs(q.magnitude-1)>.001:
             raise ValueError(f"Invalid pose at frame {at}")
         camera.location = xyz
         camera.rotation_quaternion = q
         camera.keyframe_insert(data_path="location",frame=at)
         camera.keyframe_insert(data_path="rotation_quaternion",frame=at)
+        if subjects is not None:
+            point = subjects[index]
+            if len(point) != 3 or not all(math.isfinite(value) for value in point):
+                raise ValueError(f"Invalid subject position at frame {at}")
+            subject_root.location = point
+            subject_root.keyframe_insert(data_path="location",frame=at)
         previous = at
         percent = index*18//len(frames)*5
         if percent != last_percent:
             report_export(progress,percent)
             last_percent = percent
-    animation = camera.animation_data
-    slot = animation.action_slot if bpy.app.version >= SLOTTED_ACTION_VERSION else None
-    for fcurve in action_fcurves(animation.action, slot=slot):
-        for keyframe in fcurve.keyframe_points:
-            keyframe.interpolation = "LINEAR"
+    linear_keys(camera)
+    if subjects is not None:
+        linear_keys(subject_root)
     scene.frame_start,scene.frame_end = int(frames[0]["frame"]),int(frames[-1]["frame"])
     scene.frame_set(scene.frame_start)
     if profile!="none":
-        stage(float(payload["subject_height_m"]),profile)
+        stage(float(payload["subject_height_m"]),profile,subject_root)
     scene.render.engine = "BLENDER_WORKBENCH"
     scene.display.render_aa = "FXAA"
     shading = scene.display.shading
@@ -223,7 +259,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--trajectory",type=Path,default=trajectory_path())
     p.add_argument("--blend",type=Path)
-    p.add_argument("--proxy",choices=("none","human","motorcycle","aircraft","swing"),default="human")
+    p.add_argument("--mode",choices=("world","subject"),default="world")
+    p.add_argument("--proxy",choices=("none","human","motorcycle","aircraft","swing"))
     p.add_argument("--render-dir",type=Path)
     p.add_argument("--start",type=int)
     p.add_argument("--end",type=int)
@@ -234,7 +271,8 @@ def main():
     payload = json.loads(args.trajectory.read_text())
     if bpy.app.background:
         bpy.ops.wm.read_factory_settings(use_empty=True)
-    scene = build(payload,args.proxy,args.progress)
+    profile = args.proxy or ("none" if args.mode == "world" else "human")
+    scene = build(payload,profile,args.progress,mode=args.mode)
     if args.blend:
         args.blend.parent.mkdir(parents=True,exist_ok=True)
         bpy.ops.wm.save_as_mainfile(filepath=str(args.blend.resolve()))

@@ -2,7 +2,7 @@
 
 [简体中文](README.zh.md)
 
-Recover an animated, subject-relative camera from a monocular video or a calibrated PNG sequence. The workbench runs OpenCV and the bundled weights locally. The latest stable Blender 5.3 release is the default and the acceptance-test version. Blender 4.2 and 4.5 LTS are also supported.
+Recover an animated world-space camera and subject path from a monocular video or a calibrated PNG sequence. The workbench runs OpenCV and the bundled weights locally. The latest stable Blender 5.3 release is the default and the acceptance-test version. Blender 4.2 and 4.5 LTS are also supported.
 
 ## Install and run
 
@@ -24,16 +24,20 @@ Try the bundled synthetic orbit from the empty state. Drop a video, or PNG frame
 
 ### Explore the 3D path
 
-The workbench opens in the **World** 3D view. The turquoise line is the camera path estimated from the background. The dashed orange line is the subject’s pelvis path. Switch to **Pelvis** to hold the subject at the origin. A person running past a camera can then appear as camera motion. The world curves show displacement and elevation relative to the first camera position. The pelvis curves show range and elevation relative to the subject.
+The workbench opens in the **World** 3D view. The turquoise line is the camera path estimated from the background. The dashed orange line is the subject’s pelvis path. Switch to **Relative to subject** to hold the subject at the origin. A person running past a camera can then appear as camera motion. The world curves show displacement and elevation relative to the first camera position. The pelvis curves show range and elevation relative to the subject.
 
-Drag to orbit, use the wheel to zoom, and right- or middle-drag to pan. Double-click to reset. A path point or jump marker seeks to the matching video or PNG frame. **Top view** uses the selected coordinate system. The checks show background support, foreground masking, reprojection residuals, directional speed, and high-frequency motion at a common sample rate. Low-confidence clips can leave the metric world path blank.
+Drag to orbit, use the wheel to zoom, and right- or middle-drag to pan. Double-click to reset. A path point or jump marker seeks to the matching video or PNG frame. **Top view** uses the selected coordinate system. The checks show background support, foreground masking, reprojection residuals, directional speed, and high-frequency motion at a common sample rate. If world motion is unobservable, the workbench opens Relative to subject and shows the reason and background coverage.
 
 | Clip and zero-based frame | World / pelvis camera extent | Same-frame screenshots |
 |---|---:|---|
-| `02_rocky_dock` · 100 | Unavailable / 12.61 m, ratio unavailable | [World](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-rocky-world.png) · [Pelvis](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-rocky-pelvis.png) |
-| `04_lalaland_pier` · 153 | 2.29 / 7.46 m (30.7%) | [World](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-pier-world.png) · [Pelvis](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-pier-pelvis.png) |
+| `02_rocky_dock` · 100 | Unavailable / 12.61 m, ratio unavailable | [Relative preview and reasons](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-primary-rocky-relative.png) |
+| `04_lalaland_pier` · 153 | 2.29 / 7.46 m (30.7%) | [World](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-primary-pier-world.png) · [Pelvis](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-primary-pier-relative.png) |
 
 Rocky Dock has insufficient ground constraints across frames 1–85. Background features move, and metric translation remains unresolved. At the La La Land pier, the subject closes the gap by about 2.33 m while the background estimate puts the camera 2.25 m back along its initial viewing axis, with a 0.21 m lateral excursion. Two fixed background details shrink in the first 100 frames. [Background evidence and jump frames](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-track-results.md)
+
+### Blender exports
+
+`--mode world` is the default. The camera follows its world poses and an independent `Subject path` empty follows the pelvis. `--mode subject` parents the camera to `Subject root` for retargeting or task evaluation. Choose a mode before running or build either export from the result. If `world.status` is `unobservable`, only the relative export is offered. The world legend shows cumulative camera and subject distance, their ratio, and each start-to-end displacement. [Download options](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-primary-downloads.png)
 
 For command-line use, use the interpreter shown by **Environment check** or install `tools/requirements.txt` into a separate virtual environment.
 
@@ -42,10 +46,10 @@ CUDA_VISIBLE_DEVICES="" python tools/track.py \
   --images /path/images --intrinsics /path/intrinsics.json --out /path/trajectory.json
 python tools/verify_trajectory.py /path/trajectory.json
 blender -b --python-exit-code 1 -P tools/blender_export.py -- \
-  --trajectory /path/trajectory.json --blend /path/camera.blend
+  --mode world --trajectory /path/trajectory.json --blend /path/camera-world.blend
 ```
 
-To track a video, use `--video /path/shot.mp4`. Intrinsics can be supplied for either input and use image dimensions, `fx/fy/cx/cy`, and `fps`. The output is a metric camera-to-subject transform with unit `wxyz` quaternions, Blender Z-up and camera -Z forward. The additive `world` object holds metric camera positions, camera quaternions, and subject positions. The first reliable pelvis observation anchors the origin and its horizontal forward direction defines −Y. World path fields are `null` when translation cannot be resolved. Existing `frames` and Blender export use the pelvis convention.
+To track a video, use `--video /path/shot.mp4`. Intrinsics can be supplied for either input and use image dimensions, `fx/fy/cx/cy`, and `fps`. `primary_output` identifies `world` as the primary output. It holds metric camera positions, `wxyz` quaternions, and subject positions. The first reliable pelvis anchors the origin and its horizontal forward direction defines −Y. Both modes use Blender Z-up and camera-local −Z forward. When `status` is `unobservable`, the metric world arrays are `null`. `subject_relative` describes the root `frames` used for task evaluation and retargeting. Each pose is anchored at the corresponding pelvis.
 
 Calibrated input defaults to `views-review`, which combines body landmarks and full background rotation. A dynamic head and chest target provides a weak orientation constraint, while ground geometry and foot contact help recover metric scale. Uncalibrated video defaults to `movie`. The landmark model was trained on procedural characters. The calibrated image path assumes a 1.65 m subject by default. Adjust it with `--subject-height`.
 

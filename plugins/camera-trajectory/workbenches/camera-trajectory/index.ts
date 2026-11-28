@@ -62,9 +62,28 @@ type Status =
   | "cancelled"
   | "failed";
 type BlendStatus = "available" | "queued" | "failed" | "absent";
+const blendModes = ["world", "subject"] as const;
+type BlendMode = (typeof blendModes)[number];
+
+function readBlendMode(value: string | undefined) {
+  const mode = value ?? "world";
+  return blendModes.find((candidate) => candidate === mode);
+}
+
+function newBlends(mode?: BlendMode): Record<BlendMode, BlendStatus> {
+  return {
+    world: mode === "world" ? "queued" : "absent",
+    subject: mode === "subject" ? "queued" : "absent",
+  };
+}
+
+function blendFile(mode: BlendMode) {
+  return mode === "world" ? "camera-world.blend" : "camera.blend";
+}
 
 interface Summary {
   frames: number;
+  world_status?: "observable" | "unobservable";
   fps: number;
   duration_s: number;
   latency_ms: number;
@@ -95,7 +114,7 @@ interface Job {
   variant?: Variant;
   frameCount?: number;
   status: Status;
-  blend: BlendStatus;
+  blends: Record<BlendMode, BlendStatus>;
   mode?: "local" | "agent";
   agent?: AgentProgress;
   summary?: Summary;
@@ -298,7 +317,16 @@ export default {
           if (!idPattern.test(id)) return;
           try {
             if (!(await lstat(jobDir(id))).isDirectory()) return;
-            const job: Job = await readJson(path.join(jobDir(id), "job.json"));
+            const { blend, ...stored } = (await readJson(
+              path.join(jobDir(id), "job.json"),
+            )) as Job & { blend?: BlendStatus };
+            const job: Job = {
+              ...stored,
+              blends: stored.blends ?? {
+                world: "absent",
+                subject: blend ?? "absent",
+              },
+            };
             if (
               job.id !== id ||
               (job.container !== "png" && !Object.hasOwn(media, job.container))
@@ -310,8 +338,12 @@ export default {
             ) {
               return { ...job, status: "failed", error: "interrupted" };
             }
-            if (!owned.has(id) && job.blend === "queued") {
-              return { ...job, blend: "failed", blendError: "interrupted" };
+            const interrupted = blendModes.find(
+              (mode) => job.blends[mode] === "queued",
+            );
+            if (!owned.has(id) && interrupted) {
+              job.blends[interrupted] = "failed";
+              job.blendError = "interrupted";
             }
             return {
               ...job,
@@ -411,7 +443,11 @@ export default {
           ];
         }
 
-        function blendCommand(dir: string, progress = false): Command {
+        function blendCommand(
+          dir: string,
+          mode: BlendMode,
+          progress = false,
+        ): Command {
           return [
             runtime.blender(),
             "-b",
@@ -424,8 +460,10 @@ export default {
             "--",
             "--trajectory",
             path.join(dir, "trajectory.json"),
+            "--mode",
+            mode,
             "--blend",
-            path.join(dir, "camera.blend"),
+            path.join(dir, blendFile(mode)),
             ...(progress ? ["--progress"] : []),
           ];
         }
@@ -435,9 +473,7 @@ export default {
           const stat = await lstat(file).catch(() => undefined);
           if (!parent.isDirectory() || !stat?.isFile() || stat.size === 0)
             throw new Error(
-              path.basename(file) === "camera.blend"
-                ? "blend_missing"
-                : "trajectory_missing",
+              file.endsWith(".blend") ? "blend_missing" : "trajectory_missing",
             );
         }
 
@@ -448,7 +484,9 @@ export default {
           exportOnly: boolean,
           signal: AbortSignal,
         ) {
-          const withBlend = job.blend === "queued";
+          const blendMode = blendModes.find(
+            (mode) => job.blends[mode] === "queued",
+          );
           const trajectory = path.join(dir, "trajectory.json");
           const prompt = cameraPrompt({
             ...(job.container === "png"
@@ -460,11 +498,12 @@ export default {
             height: job.height,
             output: dir,
             trajectory,
-            blend: withBlend ? path.join(dir, "camera.blend") : undefined,
+            blend: blendMode ? path.join(dir, blendFile(blendMode)) : undefined,
+            blendMode,
             maxFrames,
             track: exportOnly ? undefined : trackCommand(python, job, dir),
             verify: verifyCommand(python, dir),
-            export: withBlend ? blendCommand(dir) : undefined,
+            export: blendMode ? blendCommand(dir, blendMode) : undefined,
           });
           await runCameraSession(
             host,
@@ -506,9 +545,9 @@ export default {
           }
         }
 
-        async function exportBlend(job: Job) {
+        async function exportBlend(job: Job, mode: BlendMode) {
           const dir = jobDir(job.id);
-          job.blend = "queued";
+          job.blends[mode] = "queued";
           delete job.blendError;
           await save(job);
           try {
@@ -522,25 +561,28 @@ export default {
               );
             else {
               progress.export = 0;
-              await command(blendCommand(dir, true), dir, true);
+              await command(blendCommand(dir, mode, true), dir, true);
             }
-            await localArtifact(path.join(dir, "camera.blend"));
-            job.blend = "available";
+            await localArtifact(path.join(dir, blendFile(mode)));
+            job.blends[mode] = "available";
           } catch (error) {
-            job.blend = "failed";
+            job.blends[mode] = "failed";
             job.blendError = cancelled() ? "job_cancelled" : describe(error);
           }
           await save(job);
           if (job.mode === "agent")
             host.log(
-              `Camera trajectory Agent export ${job.id} session ${job.agent?.sessionId ?? "unavailable"}: ${job.blend}`,
+              `Camera trajectory Agent export ${job.id} session ${job.agent?.sessionId ?? "unavailable"}: ${mode}: ${job.blends[mode]}`,
             );
         }
 
         async function runJob({ job, exportOnly }: Work) {
           const dir = jobDir(job.id);
-          if (exportOnly) {
-            await exportBlend(job);
+          const blendMode = blendModes.find(
+            (mode) => job.blends[mode] === "queued",
+          );
+          if (exportOnly && blendMode) {
+            await exportBlend(job, blendMode);
             return;
           }
           try {
@@ -565,26 +607,31 @@ export default {
               constants.COPYFILE_EXCL,
             );
             job.summary = summary;
-            if (job.blend === "queued") {
+            if (
+              blendMode === "world" &&
+              summary.world_status !== "observable"
+            ) {
+              job.blends.world = "absent";
+            } else if (blendMode) {
               if (useAgent) {
                 try {
-                  await localArtifact(path.join(dir, "camera.blend"));
-                  job.blend = "available";
+                  await localArtifact(path.join(dir, blendFile(blendMode)));
+                  job.blends[blendMode] = "available";
                 } catch (error) {
-                  job.blend = "failed";
+                  job.blends[blendMode] = "failed";
                   job.blendError = describe(error);
                 }
               } else {
                 job.status = "exporting";
-                await exportBlend(job);
+                await exportBlend(job, blendMode);
               }
             }
             job.status = "completed";
           } catch (error) {
             job.status = cancelled() ? "cancelled" : "failed";
             job.error = cancelled() ? "job_cancelled" : describe(error);
-            if (job.blend === "queued") {
-              job.blend = "failed";
+            if (blendMode && job.blends[blendMode] === "queued") {
+              job.blends[blendMode] = "failed";
               job.blendError = job.error;
             }
           }
@@ -592,7 +639,7 @@ export default {
           if (job.mode === "agent") {
             const outcome =
               job.status === "completed"
-                ? `verified ${job.summary?.frames} frames at ${path.join(dir, "trajectory.json")}, blend ${job.blend}`
+                ? `verified ${job.summary?.frames} frames at ${path.join(dir, "trajectory.json")}, exports ${JSON.stringify(job.blends)}`
                 : `failed (${job.error})`;
             host.log(
               `Camera trajectory Agent job ${job.id} session ${job.agent?.sessionId ?? "unavailable"}: ${outcome}`,
@@ -655,6 +702,9 @@ export default {
             const variant = (request.query.variant ||
               "views-review") as Variant;
             const mode = request.query.mode ?? "local";
+            const blendMode = readBlendMode(request.query.blendMode);
+            if (!blendMode)
+              return { status: 400, body: { error: "invalid_blend_mode" } };
             let intrinsics: Intrinsics | undefined;
             try {
               intrinsics = parseIntrinsics(request.bytes);
@@ -687,7 +737,9 @@ export default {
               height,
               mode,
               status: "queued",
-              blend: request.query.blend === "1" ? "queued" : "absent",
+              blends: newBlends(
+                request.query.blend === "1" ? blendMode : undefined,
+              ),
             };
             const dir = jobDir(job.id);
             const upload = {
@@ -835,6 +887,9 @@ export default {
               return { status: 400, body: { error: "invalid_height" } };
             }
             const mode = request.query.mode ?? "local";
+            const blendMode = readBlendMode(request.query.blendMode);
+            if (!blendMode)
+              return { status: 400, body: { error: "invalid_blend_mode" } };
             if (mode !== "local" && mode !== "agent")
               return { status: 400, body: { error: "invalid_mode" } };
             const job: Job = {
@@ -845,7 +900,9 @@ export default {
               height,
               mode,
               status: "queued",
-              blend: request.query.blend === "1" ? "queued" : "absent",
+              blends: newBlends(
+                request.query.blend === "1" ? blendMode : undefined,
+              ),
             };
             owned.add(job.id);
             queueAgentFeed(job);
@@ -886,8 +943,11 @@ export default {
                 work.job.status = "cancelled";
                 work.job.error = "job_cancelled";
               }
-              if (work.job.blend === "queued") {
-                work.job.blend = "failed";
+              const mode = blendModes.find(
+                (candidate) => work.job.blends[candidate] === "queued",
+              );
+              if (mode) {
+                work.job.blends[mode] = "failed";
                 work.job.blendError = "job_cancelled";
               }
               try {
@@ -908,21 +968,43 @@ export default {
             return { status: 202, body: { cancelled: true } };
           }
           if (artifact === "blend" && request.method === "POST") {
+            const mode = readBlendMode(request.query.mode);
+            if (!mode)
+              return { status: 400, body: { error: "invalid_blend_mode" } };
             if (!(await runtime.checkBlender()).version)
               return { status: 409, body: { error: "executable_missing" } };
             if (job.status !== "completed" || owned.has(id))
               return { status: 409, body: { error: "job_busy" } };
+            if (mode === "world") {
+              let worldStatus = job.summary?.world_status;
+              if (worldStatus === undefined) {
+                const { world } = await readJson(
+                  path.join(dir, "trajectory.json"),
+                );
+                worldStatus =
+                  world?.camera_positions && world?.status !== "unobservable"
+                    ? "observable"
+                    : "unobservable";
+              }
+              if (worldStatus !== "observable")
+                return { status: 409, body: { error: "world_unobservable" } };
+            }
+            const latest = await find(id);
+            if (!latest || latest.status !== "completed" || owned.has(id))
+              return { status: 409, body: { error: "job_busy" } };
+            if (latest.blends[mode] === "available") return { body: latest };
             owned.add(id);
-            job.blend = "queued";
-            queueAgentFeed(job);
-            await save(job).catch((error) => {
+            latest.blends[mode] = "queued";
+            delete latest.blendError;
+            queueAgentFeed(latest);
+            await save(latest).catch((error) => {
               owned.delete(id);
               agentFeeds.delete(id);
               throw error;
             });
-            queue.push({ job, exportOnly: true });
+            queue.push({ job: latest, exportOnly: true });
             void work();
-            return { status: 202, body: job };
+            return { status: 202, body: latest };
           }
           if (request.method !== "GET" && request.method !== "HEAD") {
             return { status: 405, body: { error: "method_not_allowed" } };
@@ -973,19 +1055,21 @@ export default {
           }
           if (artifact === "script") {
             return sendFile(
-              path.join(dir, "build_camera_in_blender.py"),
+              path.join(tools, "blender_export.py"),
               "text/plain; charset=utf-8",
               request,
               "build_camera_in_blender.py",
             );
           }
-          if (artifact === "blend" && job.blend === "available") {
-            return sendFile(
-              path.join(dir, "camera.blend"),
-              "application/octet-stream",
-              request,
-              "camera.blend",
-            );
+          if (artifact === "blend") {
+            const mode = readBlendMode(request.query.mode);
+            if (mode && job.blends[mode] === "available")
+              return sendFile(
+                path.join(dir, blendFile(mode)),
+                "application/octet-stream",
+                request,
+                `camera-${mode}.blend`,
+              );
           }
           return { status: 404, body: { error: "artifact_missing" } };
         }

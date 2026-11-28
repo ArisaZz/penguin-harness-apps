@@ -1,7 +1,11 @@
 import { button, field, hint, node, t } from "./desk-kit.js";
 import { evolutionPanel } from "./evolution.js";
 import { trajectoryView } from "./trajectory-view.js";
-import { worldDiagnostics, worldPreview } from "./world-view.js";
+import {
+  unavailableWorld,
+  worldDiagnostics,
+  worldPreview,
+} from "./world-view.js";
 
 const title = t("Camera Trajectory", "相机轨迹反求");
 document.title = title;
@@ -77,6 +81,11 @@ const errors = {
     "The Agent did not produce a trajectory file.",
     "未找到有效的轨迹文件。",
   ),
+  world_unobservable: t(
+    "World motion is unobservable. Export Relative to subject for retargeting.",
+    "世界系不可解。换人重拍可选「相机相对人物」导出。",
+  ),
+  invalid_blend_mode: t("Choose an export mode.", "请选择导出模式。"),
   blend_missing: t(
     "The Blender file was not created.",
     "未找到有效的 Blender 文件。",
@@ -189,6 +198,22 @@ const height = node("input", {
   value: "1.74",
 });
 const blend = node("input", { type: "checkbox", name: "blend" });
+const exportModes = {
+  world: t("World", "世界系"),
+  subject: t("Relative to subject", "相机相对人物"),
+};
+const blendMode = node(
+  "select",
+  { name: "blendMode" },
+  ...Object.entries(exportModes).map(([value, label]) =>
+    node("option", { value }, label),
+  ),
+);
+const blendModeField = field(
+  t("Blender export mode", "Blender 导出模式"),
+  blendMode,
+);
+blend.addEventListener("change", syncUploadControls);
 const submit = node(
   "button",
   { className: "wb-primary", type: "submit", value: "local" },
@@ -269,18 +294,23 @@ const quality = node("p", { className: "hint" });
 const actions = node("div", { className: "camera-actions" });
 const perspective = trajectoryView(seekFrame);
 const plan = node("canvas", { className: "camera-plot", hidden: true });
-const emptyWorld = { frames: [], isWorld: true };
 const coordinateHelp = node("p", { className: "hint camera-coordinate-help" });
 const selectWorld = button(t("World", "世界系"), () => showCoordinates(true));
-const selectPelvis = button(t("Pelvis", "骨盆系"), () =>
-  showCoordinates(false),
-);
+const selectPelvis = button(exportModes.subject, () => showCoordinates(false));
+const cameraPathKey = node("span");
+const subjectPathKey = node("span");
 const worldPathKey = node(
   "div",
   { className: "camera-plot-key camera-world-path-key" },
-  node("span", {}, t("Camera path", "机位路径")),
-  node("span", {}, t("Subject path (dashed)", "人物路径（虚线）")),
+  cameraPathKey,
+  subjectPathKey,
 );
+const worldTravel = node("p", { className: "hint camera-world-travel" });
+const worldUnavailable = node("p", {
+  className: "hint camera-world-unavailable",
+  hidden: true,
+  role: "status",
+});
 const angleKey = node("span");
 const distanceKey = node("span");
 const worldCheck = worldDiagnostics(seekFrame);
@@ -297,15 +327,34 @@ function showCoordinates(world) {
   selectWorld.setAttribute("aria-pressed", String(world));
   selectPelvis.setAttribute("aria-pressed", String(!world));
   worldLegend.hidden = !world;
-  worldPathKey.hidden = !world;
+  worldPathKey.hidden = worldTravel.hidden = !world || !worldData;
+  if (world && worldData) {
+    const { cameraTravel, subjectTravel, cameraNet, subjectNet } = worldData;
+    cameraPathKey.textContent = t(
+      `Camera ${cameraTravel.toFixed(2)} m`,
+      `机位 ${cameraTravel.toFixed(2)} m`,
+    );
+    subjectPathKey.textContent = t(
+      `Subject ${subjectTravel.toFixed(2)} m (dashed)`,
+      `人物 ${subjectTravel.toFixed(2)} m（虚线）`,
+    );
+    const ratio =
+      subjectTravel > 1e-6
+        ? (cameraTravel / subjectTravel).toFixed(2) + "×"
+        : t("subject did not translate", "人物位移为零");
+    worldTravel.textContent = t(
+      `Total distance ratio (camera ÷ subject): ${ratio} · start-to-end: ${cameraNet.toFixed(2)} / ${subjectNet.toFixed(2)} m`,
+      `累计路程比（机位 ÷ 人物）${ratio} · 首尾净位移 ${cameraNet.toFixed(2)}／${subjectNet.toFixed(2)} m`,
+    );
+  }
   coordinateHelp.textContent = world
     ? t(
         "World: camera and subject move against the background.",
         "世界系 · 以背景为参考，同时显示机位与人物运动。",
       )
     : t(
-        "Pelvis: the subject stays at the origin. Subject motion can appear as camera motion.",
-        "骨盆系 · 人物固定在原点，人物运动也会表现为相机相对运动。",
+        "Relative to subject · For task evaluation or retargeting to a virtual subject. The pelvis is the origin of each pose.",
+        "相机相对人物 · 用于按任务口径验收或虚拟人物重拍。每帧以人物骨盆为原点。",
       );
   angleKey.textContent = world
     ? t("Camera elevation angle from start", "机位相对首帧的仰角")
@@ -393,6 +442,7 @@ const upload = node(
     blend,
     node("span", {}, t("Build .blend", "生成 .blend")),
   ),
+  blendModeField,
   submit,
   submitAgent,
 );
@@ -584,10 +634,12 @@ document.body.append(
             ),
           ),
           coordinateHelp,
+          worldUnavailable,
           legend,
           perspective.element,
           plan,
           worldPathKey,
+          worldTravel,
           curves,
           node("div", { className: "camera-plot-key" }, angleKey, distanceKey),
           worldCheck.element,
@@ -673,14 +725,15 @@ function renderProgress(job) {
       ["queued", "tracking", "agent-running", "checking", "exporting"].includes(
         job.status,
       ) ||
-      job.blend === "queued");
+      Object.values(job.blends ?? {}).includes("queued"));
   progressPanel.hidden = !running;
   cancelJob.hidden = !job?.canCancel;
   if (!running) return;
-  const stages =
-    job.blend === "absent"
-      ? Object.keys(stageNames).slice(0, 4)
-      : Object.keys(stageNames);
+  const stages = !Object.values(job.blends ?? {}).some(
+    (state) => state !== "absent",
+  )
+    ? Object.keys(stageNames).slice(0, 4)
+    : Object.keys(stageNames);
   const key = JSON.stringify([job.id, job.status, job.progress, stages]);
   if (stageRevision === key) return;
   stageRevision = key;
@@ -838,6 +891,8 @@ function syncUploadControls() {
   submitAgent.disabled = disabled;
   blend.disabled = !runtime?.blender.version;
   if (blend.disabled) blend.checked = false;
+  blendModeField.hidden = !blend.checked;
+  blendMode.disabled = !blend.checked || busy;
 }
 
 function renderEnvironment() {
@@ -1000,6 +1055,7 @@ upload.addEventListener("submit", async (event) => {
       name: png ? frames[0].name + " … " + frames.at(-1).name : movie.name,
       height: height.value,
       blend: blend.checked ? "1" : "0",
+      blendMode: blend.checked ? blendMode.value : "world",
       mode: event.submitter === submitAgent ? "agent" : "local",
     });
     const headers = { "content-type": "application/octet-stream" };
@@ -1171,18 +1227,37 @@ function displayMetrics(job) {
     link(t("Trajectory JSON", "轨迹 JSON"), job.id, "trajectory?download=1"),
     link(t("Blender script", "Blender 脚本"), job.id, "script"),
   );
-  if (job.blend === "available") {
-    actions.append(link(t("Download .blend", "下载 .blend"), job.id, "blend"));
-  } else if (job.blend === "queued") {
-    actions.append(hint(t("Building .blend…", "正在生成 .blend…")));
-  } else {
+  const all = job.blends ?? {};
+  const exporting = Object.values(all).includes("queued");
+  const worldAvailable =
+    job.summary.world_status === "observable" ||
+    (job.summary.world_status == null && Boolean(worldData));
+  for (const [mode, label] of Object.entries(exportModes)) {
+    if (mode === "world" && !worldAvailable) continue;
+    const endpoint = `blend?mode=${mode}`;
+    if (all[mode] === "available") {
+      actions.append(
+        link(
+          t(`Download ${label} .blend`, `下载${label} .blend`),
+          job.id,
+          endpoint,
+        ),
+      );
+      continue;
+    }
+    if (all[mode] === "queued") {
+      actions.append(
+        hint(t(`Building ${label} .blend…`, `正在生成${label} .blend…`)),
+      );
+      continue;
+    }
     const exportButton = button(
-      t("Build .blend", "生成 .blend"),
+      t(`Build ${label} .blend`, `生成${label} .blend`),
       async (event) => {
         const control = event.currentTarget;
         control.disabled = true;
         try {
-          await api("jobs/" + job.id + "/blend", { method: "POST" });
+          await api(`jobs/${job.id}/${endpoint}`, { method: "POST" });
           if (job.mode === "agent") agentWatched = null;
           await refresh();
         } catch (error) {
@@ -1191,7 +1266,7 @@ function displayMetrics(job) {
         }
       },
     );
-    exportButton.disabled = !runtime?.blender.version;
+    exportButton.disabled = exporting || !runtime?.blender.version;
     actions.append(exportButton);
   }
 }
@@ -1260,6 +1335,9 @@ function render() {
     worldData = null;
     pelvisData = null;
     worldCheck.update(null);
+    selectWorld.hidden = false;
+    worldUnavailable.hidden = true;
+    showCoordinates(true);
     loaded = null;
     requestVersion += 1;
     const png = job?.container === "png";
@@ -1284,7 +1362,7 @@ function render() {
   const metricsKey = [
     job?.id,
     job?.status,
-    job?.blend,
+    JSON.stringify(job?.blends),
     runtime?.blender?.version,
   ].join("/");
   if (metricsRevision !== metricsKey) {
@@ -1306,8 +1384,13 @@ function render() {
         };
         worldData = worldPreview(result);
         worldCheck.update(result);
-        selectWorld.disabled = !result.world;
-        showCoordinates(Boolean(result.world));
+        selectWorld.hidden = !worldData;
+        worldUnavailable.hidden = Boolean(worldData);
+        worldUnavailable.textContent = worldData
+          ? ""
+          : unavailableWorld(result);
+        showCoordinates(Boolean(worldData));
+        displayMetrics(job);
       })
       .catch(() => {
         if (version === requestVersion) loaded = null;
@@ -1518,9 +1601,7 @@ function seekFrame(index) {
 }
 
 function draw(videoTime) {
-  const view = worldMode
-    ? (worldData ?? (trajectory ? emptyWorld : null))
-    : pelvisData;
+  const view = worldMode ? worldData : pelvisData;
   const top = plan.hidden ? null : plot(plan, view, drawPlan);
   const side = plot(curves, view, drawCurves);
   const fs = trajectory?.frames ?? [];
@@ -1566,21 +1647,6 @@ function draw(videoTime) {
       "#eefafa",
       1.8,
     );
-  }
-  if (worldMode && trajectory && !worldData) {
-    for (const surface of [top, side]) {
-      if (!surface) continue;
-      surface.context.fillStyle = "#cddde5";
-      surface.context.font = "12px system-ui";
-      surface.context.fillText(
-        t(
-          "World motion unavailable · switch to Pelvis to compare",
-          "本段世界路径不可解 · 可切换到骨盆系查看对照",
-        ),
-        10,
-        23,
-      );
-    }
   }
   if (side?.geometry) {
     const {

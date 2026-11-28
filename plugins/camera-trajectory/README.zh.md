@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-将单目视频或 PNG 序列变成 Blender 相机动画。默认与验收使用最新正式版 Blender 5.3，兼容 4.2 和 4.5 LTS。工作台默认在本地用 CPU 和包内权重处理视频，也可交给项目配置的 Agent 调用本地工具。
+从单目视频或 PNG 序列反求世界系机位与人物路径，导出 Blender 动画。默认与验收使用最新正式版 Blender 5.3，兼容 4.2 和 4.5 LTS。工作台默认在本地用 CPU 和包内权重处理视频，也可交给项目配置的 Agent 调用本地工具。
 
 ## 安装
 
@@ -29,16 +29,20 @@
 
 ### 查看 3D 轨迹
 
-工作台默认打开「3D 视图」的世界系。青线和小点是根据静态背景估计的机位，橙色虚线是人物骨盆路径。切到「骨盆系」后，骨盆固定在原点，人物运动也会表现为相机相对运动。视锥使用相应坐标系的四元数。世界系底部曲线显示机位相对首帧的位移和仰角，骨盆系显示距离骨盆的距离和仰角。
+工作台默认打开「3D 视图」的世界系。青线和小点是根据静态背景估计的机位，橙色虚线是人物骨盆路径。切到「相机相对人物」后，骨盆固定在原点，人物运动也会表现为相机相对运动。视锥使用相应坐标系的四元数。世界系底部曲线显示机位相对首帧的位移和仰角，骨盆系显示距离骨盆的距离和仰角。
 
-左键拖动旋转，滚轮缩放，右键或中键拖动平移。双击复位，点轨迹小点或诊断中的跳变帧可同步选时。「俯视图」用同一坐标系展示。诊断面板显示背景特征、遮罩、残差、单向速度和同采样率的高频对照。世界系不可解时显示低可信，骨盆系仍可查看和导出。
+左键拖动旋转，滚轮缩放，右键或中键拖动平移。双击复位，点轨迹小点或诊断中的跳变帧可同步选时。「俯视图」用同一坐标系展示。诊断面板显示背景特征、遮罩、残差、单向速度和同采样率的高频对照。世界系不可解时显示低可信，工作台自动显示「相机相对人物」，并保留该模式的导出。
 
 | 片段／对照帧（从 0 编号） | 世界系与骨盆系机位幅度 | 同一帧截图 |
 |---|---:|---|
-| `02_rocky_dock` · 100 | 世界不可解／12.61 m，比值不可计算 | [世界](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-rocky-world.png) · [骨盆](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-rocky-pelvis.png) |
-| `04_lalaland_pier` · 153 | 2.29／7.46 m（30.7%） | [世界](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-pier-world.png) · [骨盆](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-pier-pelvis.png) |
+| `02_rocky_dock` · 100 | 世界不可解／12.61 m，比值不可计算 | [仅相对人物，附原因](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-primary-rocky-relative.png) |
+| `04_lalaland_pier` · 153 | 2.29／7.46 m（30.7%） | [世界](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-primary-pier-world.png) · [骨盆](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-primary-pier-relative.png) |
 
 Rocky 码头第 1–85 帧缺少连续的地面平移约束。背景并非静止，但无法从该片确定平移幅度。La La Land 栈桥人物与镜头接近约 2.33 m，背景模型估计机位沿初始光轴后移约 2.25 m，横向摆幅约 0.21 m。两件固定背景物在前 100 帧的图像尺度均减小。[背景证据、残差和跳变逐帧记录](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-track-results.md)
+
+### Blender 导出
+
+默认 `--mode world`。相机按世界位姿动画，独立空物体 `Subject path` 按每帧骨盆世界位置移动。「相机相对人物」对应 `--mode subject`，相机挂在 `Subject root` 下，适合任务验收和替换虚拟人物重拍。工作台可在提交时选模式，也可在结果区分别生成和下载。世界系图例显示机位、人物累计路程、两者比值和首尾净位移。[下载按钮](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-primary-downloads.png)
 
 ### 命令行
 
@@ -49,10 +53,10 @@ CUDA_VISIBLE_DEVICES="" python tools/track.py \
   --images /path/images --intrinsics /path/intrinsics.json --out /path/trajectory.json
 python tools/verify_trajectory.py /path/trajectory.json
 blender -b --python-exit-code 1 -P tools/blender_export.py -- \
-  --trajectory /path/trajectory.json --blend /path/camera.blend
+  --mode world --trajectory /path/trajectory.json --blend /path/camera-world.blend
 ```
 
-视频输入使用 `--video /path/shot.mp4`，可与 `--intrinsics` 同用。内参包括像素尺寸、`fx/fy/cx/cy` 和 `fps`。逐帧输出米制平移和 `wxyz` 单位四元数，使用 Blender Z 向上、相机局部 -Z 朝前、人物根节点为原点的坐标约定。 新增 `world` 段包含米制机位、四元数和人物轨迹，以首帧可靠骨盆为原点、其水平前向为 −Y。世界系证据不足时路径字段为 `null`。现有 `frames` 和 `.blend` 都使用骨盆系。
+视频输入使用 `--video /path/shot.mp4`，可与 `--intrinsics` 同用。内参包括像素尺寸、`fx/fy/cx/cy` 和 `fps`。`primary_output` 将 `world` 标为主输出，包含米制机位、`wxyz` 四元数和人物轨迹。首帧可靠骨盆锚定原点，其水平前向为 −Y。两套坐标都采用 Blender Z 向上、相机局部 −Z 朝前。世界系证据不足时，`status` 为 `unobservable`，路径为 `null`。`subject_relative` 说明历史 `frames` 的任务验收与重拍用途，以每帧骨盆为原点。
 
 标定输入默认使用 `views-review`，结合人体地标与背景的完整旋转估计朝向，以动态头胸目标作弱约束。地面几何和足部接触提供米制尺度证据。无内参视频默认使用 `movie`。地标模型在程序化人形上训练。标定帧的默认身高为 1.65 m，可用 `--subject-height` 覆盖。
 
