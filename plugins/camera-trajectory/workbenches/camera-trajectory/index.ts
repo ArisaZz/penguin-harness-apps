@@ -89,7 +89,7 @@ interface Summary {
   shots: number;
   intrinsics: { estimated?: boolean; width: number; height: number };
   lens?: {
-    source: "ground-vanishing-points" | "default-35mm";
+    source: "ground-vanishing-points" | "square-tile-grid" | "default-35mm";
     confidence: number;
     focal_mm_equivalent: number;
     principal_point_estimated: boolean;

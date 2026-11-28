@@ -69,21 +69,19 @@ docker run --rm --network none -v /path/job:/job camera-trajectory-cpu \
 
 ## 指标
 
-冻结版只在 holdout-v5 上验收一次，两条路径用同批 40 段、各 5,000 帧。数据覆盖 24–85 mm 七档固定焦距，CPU 绑单逻辑核，OpenCV 单线程。
+冻结候选在新 holdout-v6 上只验收一次。两个入口用同批 20 段、2,500 帧，七档固定焦距覆盖 24–85 mm。计时使用单逻辑核，OpenCV 单线程。
 
 | 入口 | 段数 | ATE cm | RotErr ° | RPE | CPU ms/帧 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 正式入口 · PNG + 内参 (`views-review`) | 40 | 33.94 | 6.67 | 4.96 | 9.13 |
-| 视频入口 · 无内参 MP4 (`movie`) | 40 | 86.84 | 11.44 | 10.57 | 10.13 |
+| 正式入口 · PNG + 内参 (`views-review`) | 20 | 30.31 | 5.87 | 4.72 | 8.48 |
+| 视频入口 · 无内参 MP4 (`movie`) | 20 | 56.55 | 6.72 | 5.79 | 10.37 |
 
-正式入口的 ATE 未达到 20 cm 目标。 视频通过地面消失线尝试估计焦距与主点，证据不足时使用 35 mm 等效焦距和画面中心。自检卡片显示估计可信度与回退状态。[焦距自检截图](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/workbench-lens.png) · [逐类结果](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v5-results.md)
+两入口均在 20 ms 内。正式入口未达 15 cm／3°，视频未达 40 cm。[逐类结果](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v6-results.md)
 
 ## 局限
 
-- 建筑消失线与独立身高校验在 20 段训练折上的采纳仍为 6/20，ATE 仍为 64.36 cm，保留原门控。历史 v5 视频入口 33/40 段回退 35mm。[焦距对照](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/lens-structure-results.md)
-
-- 十段真片的地面证据均未达到最终焦距门控，逐帧轨迹沿用 35 mm 基线。变焦距合成训练折观察到改善，真实影片精度改善仍需验证。
-- 同动四段未对齐位置 RMSE 均值为正式入口 132.59 cm、视频入口 189.46 cm。精确米制用途优先用标定帧序列并核对关键构图。
-- 完全遮挡误报为正式入口 3/210、视频入口 4/210。遮挡期间尺度和轨迹可能漂移。
+- 视频先用地面消失线估焦距，证据不足时尝试跨帧一致的方形地砖约束。v6 采用估计焦距 8/20 段，12 段回退 35 mm。70 mm 快推轨和 85 mm 特写缺少足够地面几何，仍是主要误差来源。自检卡片显示来源、可信度和回退状态。
+- 十段参考电影均回退到 35 mm，焦距更新前后的骨盆系及世界系结果逐帧一致。两组训练对照观察到方砖策略改善视频 ATE，真实影片精度改善仍待验证。
+- 同动两段未对齐位置 RMSE 为正式入口 62.57 cm、视频 66.30 cm。完全遮挡两入口均为 2/99 帧误报。精确米制用途优先选标定 PNG 序列，并核对强透视和遮挡区间。
 
 [十段真片逐项复核](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/movie-lens-results.md) · [原片与 Blender 代理的历史对照](docs/film-preview.jpg)

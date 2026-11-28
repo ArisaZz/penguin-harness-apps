@@ -6,6 +6,8 @@ import math
 import cv2
 import numpy as np
 
+from tile_intrinsics import grid_consensus
+
 DEFAULT_FOCAL_MM = 35.
 SENSOR_WIDTH_MM = 36.
 MIN_FOCAL = 24./SENSOR_WIDTH_MM
@@ -127,10 +129,11 @@ def consensus(pairs, total):
     return (midpoint,offset,estimated),confidence,len(rows)
 
 
-def calibrate_video(path, width, height):
+def calibrate_video(path, width, height, *, allow_grid=True):
     capture = cv2.VideoCapture(str(path),cv2.CAP_FFMPEG,[cv2.CAP_PROP_N_THREADS,1])
     length = capture.get(cv2.CAP_PROP_FRAME_COUNT)
     groups = []
+    thumbnails = []
     sampled = 0
     detector = cv2.createLineSegmentDetector(cv2.LSD_REFINE_STD)
     try:
@@ -148,9 +151,23 @@ def calibrate_video(path, width, height):
                     result = vanishing_pairs(img,detector)
                     if result:
                         groups.append(result)
+                    if allow_grid:
+                        h, w = img.shape[:2]
+                        scale = min(1., 640/max(w,h))
+                        thumbnails.append(cv2.resize(img, (round(w*scale),round(h*scale)),
+                                                     interpolation=cv2.INTER_AREA))
     finally:
         capture.release()
     fit,quality,used = consensus(groups,sampled) if sampled else (None,0.,0)
+    source = "ground-vanishing-points" if fit is not None else "default-35mm"
+    cells = 0
+    if fit is None and len(thumbnails) >= 4:
+        grid_focal, grid_quality, grid_used, cells = grid_consensus(
+            thumbnails, MIN_FOCAL, MAX_FOCAL, DEFAULT_FOCAL_MM/SENSOR_WIDTH_MM)
+        if grid_focal is not None:
+            fit = grid_focal, np.zeros(2), False
+            quality, used = grid_quality, grid_used
+            source = "square-tile-grid"
     focal,cx,cy = DEFAULT_FOCAL_MM, width/2, height/2
     calibrated = {}
     if fit is not None:
@@ -162,8 +179,8 @@ def calibrate_video(path, width, height):
     else:
         estimated = False
     return calibrated,{
-        "source":"ground-vanishing-points" if fit is not None else "default-35mm",
+        "source":source,
         "confidence":quality,"focal_mm_equivalent":focal,
         "principal_point_estimated":estimated,"principal_x_px":cx,"principal_y_px":cy,
-        "support_frames":used,"sampled_frames":sampled,
+        "support_frames":used,"sampled_frames":sampled,"grid_support_cells":cells,
     }

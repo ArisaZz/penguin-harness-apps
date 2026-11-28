@@ -492,7 +492,7 @@
       "retreat_reason": "同折分数下降"
     },
     {
-      "round": 21,
+      "round": 23,
       "phase": "frozen",
       "label": "早期正式入口",
       "method": "早期正式入口",
@@ -775,7 +775,7 @@
       "retreat_reason": "新开发折无合格窗口"
     },
     {
-      "round": 22,
+      "round": 24,
       "phase": "frozen",
       "label": "v4 正式入口",
       "method": "v4 正式入口",
@@ -816,7 +816,7 @@
       "retreat_reason": null
     },
     {
-      "round": 23,
+      "round": 25,
       "phase": "frozen",
       "label": "v4 视频入口",
       "method": "v4 视频入口",
@@ -1052,7 +1052,7 @@
       "retreat_reason": null
     },
     {
-      "round": 24,
+      "round": 26,
       "phase": "frozen",
       "label": "v5 正式入口",
       "method": "v5 正式入口",
@@ -1093,7 +1093,7 @@
       "retreat_reason": null
     },
     {
-      "round": 25,
+      "round": 27,
       "phase": "frozen",
       "label": "v5 视频入口",
       "method": "v5 视频入口",
@@ -1274,6 +1274,182 @@
       },
       "total": 92.1343025562712,
       "improvement_total": 19.873015873015873,
+      "retreat_reason": null
+    },
+    {
+      "round": 21,
+      "phase": "generalization",
+      "label": "方砖定焦",
+      "method": "方砖定焦",
+      "kind": "round",
+      "date": "2026-11-28T20:35:21+00:00",
+      "hypothesis": "消失点不足时，用跨帧一致的方形地砖度量单应恢复焦距。",
+      "reason": "",
+      "parent_variant": "baseline/movie",
+      "parent_commit": "812ff84b6a026231672ace47f4856e7f8f710692",
+      "parent_score": 1.6390550226824896,
+      "parent_metrics": {
+        "ATE": 64.3585698406402,
+        "RotErr": 11.24078824428641,
+        "RPE": 6.620782593742595,
+        "latency": 10.119062526799999
+      },
+      "candidate_variant": "square_tiles/movie",
+      "candidate_score": 2.8882137950102518,
+      "fold": "train-v6-lens/20",
+      "relative_baseline": 1.6390550226824896,
+      "relative_score": 1.7621213168813452,
+      "change": "机制修正 · 重复方砖的正交及等长两条件补足回退焦距",
+      "ATE": 45.03297910204229,
+      "RotErr": 8.125759493424187,
+      "RPE": 5.306419077842649,
+      "latency": 11.5535117492,
+      "decision": "保留",
+      "commit": "7743f838705ddad5624b4428d02eaa9099272d75",
+      "split": "train-v6-lens",
+      "clips": 20,
+      "measured": {
+        "E": 1.0,
+        "A": 0.2586397383645977
+      },
+      "capability": {
+        "A": 0.8280285929612293,
+        "W": 1.0,
+        "R": 0.9936507936507937,
+        "E": 1.0
+      },
+      "improvement": {},
+      "total": 92.1343025562712,
+      "improvement_total": 0,
+      "retreat_reason": null
+    },
+    {
+      "round": 22,
+      "phase": "generalization",
+      "label": "方砖独立复核",
+      "method": "方砖独立复核",
+      "kind": "round",
+      "date": "2026-11-28T20:35:21+00:00",
+      "hypothesis": "消失点不足时，用跨帧一致的方形地砖度量单应恢复焦距。",
+      "reason": "",
+      "parent_variant": "baseline/movie",
+      "parent_commit": "812ff84b6a026231672ace47f4856e7f8f710692",
+      "parent_score": 0.23660103955079048,
+      "parent_metrics": {
+        "ATE": 105.63403507122815,
+        "RotErr": 18.780976633480286,
+        "RPE": 10.185862461922536,
+        "latency": 9.2454952496
+      },
+      "candidate_variant": "square_tiles/movie",
+      "candidate_score": 0.4207777247619635,
+      "fold": "train-v6-crop/10",
+      "relative_baseline": 0.23660103955079048,
+      "relative_score": 1.7784272020142007,
+      "change": "换折 · 独立种子的裁剪折重现焦距收益，RotErr 略升",
+      "ATE": 82.18603952204633,
+      "RotErr": 19.579165213719154,
+      "RPE": 9.62014071961328,
+      "latency": 10.444315332,
+      "decision": "保留",
+      "commit": "7743f838705ddad5624b4428d02eaa9099272d75",
+      "split": "train-v6-crop",
+      "clips": 10,
+      "measured": {
+        "E": 1.0,
+        "A": 0.07833797389972395
+      },
+      "capability": {
+        "A": 0.8280285929612293,
+        "W": 1.0,
+        "R": 0.9936507936507937,
+        "E": 1.0
+      },
+      "improvement": {},
+      "total": 92.1343025562712,
+      "improvement_total": 0,
+      "retreat_reason": null
+    },
+    {
+      "round": 28,
+      "phase": "frozen",
+      "label": "v6 正式入口",
+      "method": "v6 正式入口",
+      "kind": "round",
+      "date": "2026-11-28T20:37:33+00:00",
+      "hypothesis": "在冻结参数后的留出集上检验位置误差、旋转误差与耗时目标。",
+      "reason": "",
+      "parent_variant": null,
+      "parent_commit": null,
+      "parent_score": null,
+      "parent_metrics": null,
+      "candidate_variant": "candidate/views-review",
+      "candidate_score": 4.98012934260838,
+      "fold": "holdout-v6/20/views-review",
+      "relative_baseline": 4.98012934260838,
+      "relative_score": 1.0,
+      "change": "换折 · 新种子 v6 单次正式验收，含低纹理与强透视",
+      "ATE": 30.313290459592622,
+      "RotErr": 5.873445341029527,
+      "RPE": 4.722899509851751,
+      "latency": 8.481000384,
+      "decision": "验收",
+      "commit": "7743f838705ddad5624b4428d02eaa9099272d75",
+      "split": "holdout-v6",
+      "clips": 20,
+      "measured": {
+        "E": 1.0
+      },
+      "capability": {
+        "A": 0.8280285929612293,
+        "W": 1.0,
+        "R": 0.9936507936507937,
+        "E": 1.0
+      },
+      "improvement": {},
+      "total": 92.1343025562712,
+      "improvement_total": 0,
+      "retreat_reason": null
+    },
+    {
+      "round": 29,
+      "phase": "frozen",
+      "label": "v6 视频入口",
+      "method": "v6 视频入口",
+      "kind": "round",
+      "date": "2026-11-28T20:37:33+00:00",
+      "hypothesis": "在冻结参数后的留出集上检验位置误差、旋转误差与耗时目标。",
+      "reason": "",
+      "parent_variant": null,
+      "parent_commit": null,
+      "parent_score": null,
+      "parent_metrics": null,
+      "candidate_variant": "candidate/movie",
+      "candidate_score": 2.642349184812256,
+      "fold": "holdout-v6/20/movie",
+      "relative_baseline": 2.642349184812256,
+      "relative_score": 1.0,
+      "change": "同一数据集换入口 · 方砖覆盖部分环绕，70–85mm 仍回退",
+      "ATE": 56.54736935104735,
+      "RotErr": 6.721811290587385,
+      "RPE": 5.79414011804297,
+      "latency": 10.371951363600001,
+      "decision": "验收",
+      "commit": "7743f838705ddad5624b4428d02eaa9099272d75",
+      "split": "holdout-v6",
+      "clips": 20,
+      "measured": {
+        "E": 1.0
+      },
+      "capability": {
+        "A": 0.8280285929612293,
+        "W": 1.0,
+        "R": 0.9936507936507937,
+        "E": 1.0
+      },
+      "improvement": {},
+      "total": 92.1343025562712,
+      "improvement_total": 0,
       "retreat_reason": null
     }
   ]

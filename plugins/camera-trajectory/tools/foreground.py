@@ -85,3 +85,12 @@ def torso_evidence(patch, landmarks, previous=None):
     # A plausible head and shoulder ordering downweights a vertical post.
     shape = np.clip((middle[1]-neck[1])/max(3, span)*3.2, .12, 1.)
     return float(np.clip(support*(.55+.45*shape), 0., 1.))
+
+
+def background_mask(gray, box):
+    mask = np.full(gray.shape,255,np.uint8)
+    x,y,w,h = box
+    x0,y0 = max(0,int(x-.22*w-5)),max(0,int(y-.12*h-5))
+    x1,y1 = min(gray.shape[1],int(x+1.22*w+5)),min(gray.shape[0],int(y+1.12*h+5))
+    mask[y0:y1,x0:x1] = 0
+    return mask

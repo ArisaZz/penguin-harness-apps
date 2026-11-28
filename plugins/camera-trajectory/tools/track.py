@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 
 from floor_signature import suitable_proxy_view
-from foreground import foreground_box
+from foreground import background_mask, foreground_box
 from ground import ground_step, vanishing_axes
 from movie_intrinsics import calibrate_video
 from movie_subject import MovieSubject, foreground_features
@@ -118,15 +118,6 @@ def box_anchor(box, k, height):
     x,y,w,h = box
     depth = np.clip(k[1,1]*height/max(h,1),.55,120.)
     return np.array([x+w*.5,y+h*.535,depth])
-
-
-def background_mask(gray, box):
-    mask = np.full(gray.shape,255,np.uint8)
-    x,y,w,h = box
-    x0,y0 = max(0,int(x-.22*w-5)),max(0,int(y-.12*h-5))
-    x1,y1 = min(gray.shape[1],int(x+1.22*w+5)),min(gray.shape[0],int(y+1.12*h+5))
-    mask[y0:y1,x0:x1] = 0
-    return mask
 
 
 def features(gray, mask, count=185):

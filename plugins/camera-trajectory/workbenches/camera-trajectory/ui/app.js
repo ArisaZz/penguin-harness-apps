@@ -1144,7 +1144,6 @@ function displayMetrics(job) {
       );
   if (summary.lens) {
     const lens = summary.lens;
-    const automatic = lens.source === "ground-vanishing-points";
     for (const [label, value] of [
       [
         t("Equivalent focal length", "等效焦距"),
@@ -1158,15 +1157,22 @@ function displayMetrics(job) {
       metrics.append(
         node("div", {}, node("dt", {}, label), node("dd", {}, value)),
       );
-    quality.textContent = automatic
-      ? t(
-          "Ground vanishing points agreed across sampled frames.",
-          "抽样帧的地面消失点支持该焦距。",
-        )
-      : t(
-          "Ground evidence was insufficient. Using the 35 mm default.",
-          "地面证据不足，使用默认 35 mm。",
-        );
+    const descriptions = {
+      "ground-vanishing-points": t(
+        "Ground vanishing points agreed across sampled frames.",
+        "抽样帧的地面消失点支持该焦距。",
+      ),
+      "square-tile-grid": t(
+        "Repeated square floor tiles support this focal length.",
+        "抽样帧里重复的方形地砖支持该焦距。",
+      ),
+      "default-35mm": t(
+        "Ground evidence was insufficient. Using the 35 mm default.",
+        "地面证据不足，使用默认 35 mm。",
+      ),
+    };
+    quality.textContent =
+      descriptions[lens.source] ?? descriptions["default-35mm"];
     quality.textContent += lens.principal_point_estimated
       ? t(
           ` Principal point: ${lens.principal_x_px.toFixed(1)}, ${lens.principal_y_px.toFixed(1)} px.`,
@@ -1174,8 +1180,8 @@ function displayMetrics(job) {
         )
       : t(" The principal point uses the image center.", " 主点取画面中心。");
     quality.title = t(
-      "Confidence reflects agreement between vanishing-line samples.",
-      "可信度表示消失线观测之间的一致程度。",
+      "Confidence reflects agreement across sampled views of the floor.",
+      "可信度表示抽样帧之间地面观测的一致程度。",
     );
   } else quality.removeAttribute("title");
   actions.append(

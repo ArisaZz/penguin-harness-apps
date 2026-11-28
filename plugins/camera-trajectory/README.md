@@ -63,21 +63,19 @@ docker run --rm --network none -v /path/job:/job camera-trajectory-cpu \
 
 ## Measurements
 
-Holdout-v5 evaluated the frozen candidate once on 40 clips and 5,000 frames per entry point. The benchmark includes seven fixed focal lengths from 24 to 85 mm. CPU timing uses one logical core and single-threaded OpenCV.
+The frozen candidate ran once on holdout-v6. Both entry points used the same 20 clips and 2,500 frames across seven fixed focal lengths from 24 to 85 mm. CPU timing used one logical core and single-threaded OpenCV.
 
 | Entry point | Clips | ATE cm | RotErr ° | RPE | CPU ms/frame |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Formal benchmark · PNG + intrinsics (`views-review`) | 40 | 33.94 | 6.67 | 4.96 | 9.13 |
-| Convenience input · uncalibrated MP4 (`movie`) | 40 | 86.84 | 11.44 | 10.57 | 10.13 |
+| Formal benchmark · PNG + intrinsics (`views-review`) | 20 | 30.31 | 5.87 | 4.72 | 8.48 |
+| Convenience input · uncalibrated MP4 (`movie`) | 20 | 56.55 | 6.72 | 5.79 | 10.37 |
 
-Movie input uses ground vanishing lines to estimate a fixed focal length when enough views agree. It estimates the principal point when the data constrain it. The diagnostics show confidence and identify the 35 mm fallback. [Lens diagnostics](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/workbench-lens.png) · [Validation by case](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v5-results.md)
+Both entry points met the 20 ms budget. The calibrated path missed the 15 cm and 3° targets, and video missed the 40 cm target. [Results by case](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v6-results.md)
 
 ## Limitations
 
-- A paired 20-clip training trial of architectural lines and an independent body-height check accepted 6/20 with either method and kept ATE at 64.36 cm. The released gate remains in use. Historical v5 video calibration fell back on 33/40 clips. [Lens trial](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/lens-structure-results.md)
-
-- The final gate fell back to 35 mm for all ten supplied film clips. A paired synthetic training set improved. The film comparison gives geometry, scale, jitter, and composition proxies. [Film comparison by clip](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/movie-lens-results.md)
-- With simultaneous target and camera motion, mean unaligned position RMSE was 132.59 cm with calibration and 189.46 cm with video. Prefer the calibrated input for metric comparisons.
-- Full occlusion yielded 3/210 and 4/210 false-visible frames, respectively. Check the trajectory around hidden intervals.
+- Video estimates focal length first from ground vanishing directions, then from repeated square floor tiles. Holdout-v6 accepted 8/20 estimates. The other 12 used the 35 mm default. All 70 mm fast dollies and 85 mm close-ups used the default, contributing substantial error. The workbench reports the estimate source and confidence.
+- All ten reference films used the default. Their subject-relative and world poses matched the previous implementation frame for frame. The focal method improved video ATE on two development sets. Real-footage accuracy gains remain unverified.
+- For simultaneous camera and target motion, mean unaligned position RMSE was 62.57 cm with calibration and 66.30 cm with video. Both paths produced 2/99 false-visible frames during complete occlusion. Prefer calibrated PNG sequences for metric work and inspect intervals with strong perspective or occlusion.
 
 [Historical source and Blender proxy comparisons](docs/film-preview.jpg)
