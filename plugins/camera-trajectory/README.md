@@ -14,7 +14,7 @@ Open Camera Trajectory in App Center and choose a video or a PNG sequence. MP4, 
 
 Review the video or use the sequence scrubber, then compare the world and pelvis paths and check the diagnostics after tracking. Download the generated `.blend`, or save the JSON and Blender script side by side and run the script in Blender’s Scripting workspace.
 
-**Optimization history** shows one score chart by default. Hover or focus a point to see its hypothesis, metrics, and commit. [Round data](docs/evolution.json)
+**Optimization history** shows absolute scores and a dashed within-fold series rebased to 1.0. The v4 → v5 break marks the data change. Hover or focus a point for its metrics, commit and explanation. [Round data](docs/evolution.json)
 
 ### Get started
 
@@ -73,6 +73,8 @@ Holdout-v5 evaluated the frozen candidate once on 40 clips and 5,000 frames per 
 Movie input uses ground vanishing lines to estimate a fixed focal length when enough views agree. It estimates the principal point when the data constrain it. The diagnostics show confidence and identify the 35 mm fallback. [Lens diagnostics](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/workbench-lens.png) · [Validation by case](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v5-results.md)
 
 ## Limitations
+
+- A paired 20-clip training trial of architectural lines and an independent body-height check accepted 6/20 with either method and kept ATE at 64.36 cm. The released gate remains in use. Historical v5 video calibration fell back on 33/40 clips. [Lens trial](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/lens-structure-results.md)
 
 - The final gate fell back to 35 mm for all ten supplied film clips. A paired synthetic training set improved. The film comparison gives geometry, scale, jitter, and composition proxies. [Film comparison by clip](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/movie-lens-results.md)
 - With simultaneous target and camera motion, mean unaligned position RMSE was 132.59 cm with calibration and 189.46 cm with video. Prefer the calibrated input for metric comparisons.

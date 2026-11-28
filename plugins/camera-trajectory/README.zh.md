@@ -19,7 +19,7 @@
 
 任务完成后可播放视频或拖动序列帧进度条、点击曲线选时，对照世界系和骨盆系，查看背景残差与主体覆盖，再下载轨迹 JSON、Blender 脚本和已生成的 `.blend`。执行脚本时将 `trajectory.json` 放在 `build_camera_in_blender.py` 旁边。[Agent 指令模板](skills/camera-trajectory/SKILL.md)
 
-工作台底部默认显示统一分数曲线，聚焦或悬停可查看假设、指标和提交。[原始轮次数据](docs/evolution.json)
+工作台底部默认显示统一分数曲线。v4 → v5 有数据集断点，虚线以同折首轮基线 1.0 起算，悬停或聚焦查看涨跌原因、指标与提交。[原始轮次数据](docs/evolution.json)
 
 ### 第一次使用
 
@@ -80,6 +80,8 @@ docker run --rm --network none -v /path/job:/job camera-trajectory-cpu \
 正式入口的 ATE 未达到 20 cm 目标。 视频通过地面消失线尝试估计焦距与主点，证据不足时使用 35 mm 等效焦距和画面中心。自检卡片显示估计可信度与回退状态。[焦距自检截图](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/workbench-lens.png) · [逐类结果](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v5-results.md)
 
 ## 局限
+
+- 建筑消失线与独立身高校验在 20 段训练折上的采纳仍为 6/20，ATE 仍为 64.36 cm，保留原门控。历史 v5 视频入口 33/40 段回退 35mm。[焦距对照](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/lens-structure-results.md)
 
 - 十段真片的地面证据均未达到最终焦距门控，逐帧轨迹沿用 35 mm 基线。变焦距合成训练折观察到改善，真实影片精度改善仍需验证。
 - 同动四段未对齐位置 RMSE 均值为正式入口 132.59 cm、视频入口 189.46 cm。精确米制用途优先用标定帧序列并核对关键构图。

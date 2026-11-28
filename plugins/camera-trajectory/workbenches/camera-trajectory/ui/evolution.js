@@ -27,6 +27,7 @@ const methods = {
   跨段尺度: "Scale fit",
   首帧朝向: "Initial facing",
   焦距门控: "Lens consensus",
+  建筑线与身高: "Structure and height",
   早期正式入口: "Early calibrated",
   "v4 正式入口": "v4 calibrated",
   "v4 视频入口": "v4 video",
@@ -52,6 +53,12 @@ function describe(row) {
     method(row),
     row.hypothesis,
     row.reason,
+    t("Why it rose or fell · ", "本轮为什么涨／跌 · ") + row.change,
+    row.relative_score == null
+      ? null
+      : t("Within-fold index ", "同折相对提升 ") +
+        fixed(row.relative_score, 2) +
+        "×",
     "ATE " +
       fixed(row.ATE) +
       " cm · RotErr " +
@@ -66,20 +73,35 @@ function describe(row) {
 }
 
 function scoreChart(rows, detail) {
-  const width = Math.max(910, rows.length * 56);
-  const height = 313;
+  const width = Math.max(910, rows.length * 40 + 82);
+  const height = 355;
   const left = 53;
-  const top = 38;
-  const bottom = 208;
-  const step = (width - left - 45) / rows.length;
+  const top = 69;
+  const bottom = 230;
+  const right = width - 55;
+  const step = (right - left) / rows.length;
   const x = (i) => left + (i + 0.5) * step;
-  const values = rows.map((row) => row.candidate_score);
+  const values = rows.flatMap((row) => [
+    row.candidate_score,
+    row.relative_baseline,
+  ]);
   const spread = Math.max(...values) - Math.min(...values);
   const tick = spread > 12 ? 5 : spread > 6 ? 2 : 1;
   const low = Math.floor(Math.min(0, ...values) / tick) * tick;
   const high = Math.ceil(Math.max(...values) / tick) * tick;
   const y = (value) =>
     bottom - ((value - low) / (high - low || 1)) * (bottom - top);
+  const relative = rows
+    .map((row) => row.relative_score)
+    .filter(Number.isFinite);
+  const relativeMin = Math.floor(Math.min(0.9, ...relative) * 5) / 5;
+  const relativeMax = Math.ceil(Math.max(1.1, ...relative) * 5) / 5;
+  const relativeAxis = (value) => Math.asinh(1.6 * (value - 1));
+  const ry = (value) =>
+    bottom -
+    ((relativeAxis(value) - relativeAxis(relativeMin)) /
+      (relativeAxis(relativeMax) - relativeAxis(relativeMin))) *
+      (bottom - top);
   const chart = svg("svg", {
     viewBox: [0, 0, width, height].join(" "),
     width,
@@ -89,7 +111,16 @@ function scoreChart(rows, detail) {
     "aria-label": t("Unified score by round", "各轮统一分数"),
   });
   chart.append(
-    svg("text", { x: left, y: 17, class: "evolution-chart-title" }, "Score"),
+    svg(
+      "text",
+      { x: left, y: 17, class: "evolution-chart-title" },
+      t("Absolute score", "绝对分数"),
+    ),
+    svg(
+      "text",
+      { x: right, y: 17, "text-anchor": "end", class: "evolution-chart-title" },
+      t("Within-fold index (×, compressed)", "同折相对提升（×，压缩刻度）"),
+    ),
   );
   for (let i = 0; i < rows.length;) {
     const first = i;
@@ -125,7 +156,7 @@ function scoreChart(rows, detail) {
     chart.append(
       svg("line", {
         x1: left,
-        x2: width - 45,
+        x2: right,
         y1: y(mark),
         y2: y(mark),
         class: "evolution-grid",
@@ -139,19 +170,120 @@ function scoreChart(rows, detail) {
       ),
     );
   }
+  const boundary = rows.findIndex(
+    (row, i) =>
+      row.split === "holdout-v5" && rows[i - 1]?.split === "holdout-v4",
+  );
+  if (boundary >= 0) {
+    const bx = x(boundary) - step / 2;
+    chart.append(
+      svg("line", {
+        x1: bx,
+        x2: bx,
+        y1: 43,
+        y2: bottom,
+        class: "evolution-dataset-break",
+      }),
+      svg(
+        "text",
+        {
+          x: bx - 7,
+          y: 54,
+          "text-anchor": "end",
+          class: "evolution-break-label",
+        },
+        t(
+          "Dataset switch: v4 → v5 (harder, 24–85 mm focal lengths)",
+          "数据集切换：v4 → v5（更难，含 24–85mm 变焦）",
+        ),
+      ),
+    );
+  }
+  const relativeTicks = [
+    relativeMin,
+    1,
+    ...[2, 5].filter((mark) => mark < relativeMax - 0.5),
+    relativeMax,
+  ];
+  for (const mark of relativeTicks) {
+    chart.append(
+      svg(
+        "text",
+        { x: right + 7, y: ry(mark) + 4, class: "evolution-relative-label" },
+        fixed(mark, 1),
+      ),
+    );
+  }
+  chart.append(
+    svg("line", {
+      x1: left,
+      x2: right,
+      y1: ry(1),
+      y2: ry(1),
+      class: "evolution-relative-baseline",
+    }),
+  );
   const points = rows.map((row, i) => ({
     row,
     x: x(i),
     y: y(row.candidate_score),
   }));
-  for (const status of ["kept", "holdout"]) {
-    const selected = points.filter(({ row }) => statusOf(row) === status);
-    chart.append(
-      svg("polyline", {
-        points: selected.map((p) => p.x + "," + p.y).join(" "),
-        class: "evolution-curve " + status,
-      }),
-    );
+  for (let i = 0; i < points.length;) {
+    const start = i;
+    const fold = points[i].row.fold;
+    while (i < points.length && points[i].row.fold === fold) i++;
+    if (start > 0 && start !== boundary) {
+      const bx = x(start) - step / 2;
+      chart.append(
+        svg("line", {
+          x1: bx,
+          x2: bx,
+          y1: top,
+          y2: bottom,
+          class: "evolution-divider",
+        }),
+      );
+    }
+    const group = points.slice(start, i);
+    const first = group[0];
+    const training = first.row.parent_score != null;
+    const bx = first.x - step * 0.34;
+    if (training) {
+      chart.append(
+        svg("polyline", {
+          points: [
+            [bx, y(first.row.relative_baseline)],
+            ...group
+              .filter(({ row }) => statusOf(row) === "kept")
+              .map(({ x, y }) => [x, y]),
+          ].join(" "),
+          class: "evolution-curve",
+        }),
+      );
+    }
+    const compared = group.filter(({ row }) => row.relative_score != null);
+    if (training && compared.length) {
+      chart.append(
+        svg("polyline", {
+          points: [
+            [bx, ry(1)],
+            ...compared.map(({ row, x }) => [x, ry(row.relative_score)]),
+          ].join(" "),
+          class: "evolution-relative-curve",
+          "data-fold": fold,
+        }),
+      );
+    }
+    for (const { row, x } of compared) {
+      chart.append(
+        svg("circle", {
+          cx: x,
+          cy: ry(row.relative_score),
+          r: 2.6,
+          class: "evolution-relative-marker " + statusOf(row),
+        }),
+      );
+    }
   }
   for (const { row, x: cx, y: cy } of points) {
     const status = statusOf(row);
@@ -271,14 +403,6 @@ export function evolutionPanel() {
       body.replaceChildren(
         node(
           "p",
-          { className: "hint" },
-          t(
-            "Clips and folds can differ by phase. Scores from different splits are shown for context.",
-            "各阶段的片段和评测折可能不同，跨折分数用于回顾过程。",
-          ),
-        ),
-        node(
-          "p",
           { className: "evolution-key" },
           node(
             "span",
@@ -288,11 +412,27 @@ export function evolutionPanel() {
           node("span", {}, t("○ Discarded", "○ 淘汰")),
           node(
             "span",
+            { className: "evolution-key-kept" },
+            t("━ Absolute score", "━ 绝对分数"),
+          ),
+          node(
+            "span",
+            { className: "evolution-relative-label" },
+            t("┄ Within-fold index", "┄ 同折相对提升"),
+          ),
+          node(
+            "span",
             { className: "evolution-key-holdout" },
             t("◆ Frozen · holdout", "◆ 冻结 · 留出"),
           ),
         ),
         scoreChart(rows, detail),
+        hintText(
+          t(
+            "Scores across folds cannot be compared directly. The dashed index resets to 1.0 at the first same-fold baseline. v5 varies fixed focal lengths across clips.",
+            "跨折分数不可直接比较。虚线从同折首轮基线 1.0 起算。v5 的 24–85mm 指各片段使用不同固定焦距。",
+          ),
+        ),
         detail,
         node(
           "p",

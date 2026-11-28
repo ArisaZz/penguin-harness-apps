@@ -486,10 +486,6 @@
   stroke: var(--wb-accent);
   stroke-width: 2;
 }
-.evolution-curve.holdout {
-  stroke: var(--wb-tone-info-fg);
-  stroke-dasharray: 4 4;
-}
 .evolution-marker {
   fill: var(--wb-accent);
   stroke: var(--wb-canvas);
@@ -497,6 +493,9 @@
 }
 .evolution-point {
   cursor: pointer;
+}
+.evolution-point:focus {
+  outline: none;
 }
 .evolution-point:focus .evolution-marker,
 .evolution-point:hover .evolution-marker {
@@ -588,4 +587,41 @@
 
 .camera-world-path-key[hidden] {
   display: none;
+}
+
+.evolution-dataset-break {
+  stroke: var(--wb-fg);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+}
+
+.evolution-break-label {
+  color: var(--wb-fg);
+  font-weight: 650;
+}
+
+.evolution-relative-label {
+  color: var(--wb-tone-info-fg);
+}
+
+.evolution-relative-baseline {
+  stroke: var(--wb-tone-info-fg);
+  opacity: 0.38;
+  stroke-dasharray: 2 5;
+}
+
+.evolution-relative-curve {
+  fill: none;
+  stroke: var(--wb-tone-info-fg);
+  stroke-width: 1.8;
+  stroke-dasharray: 5 4;
+}
+
+.evolution-relative-marker {
+  fill: var(--wb-canvas);
+  stroke: var(--wb-tone-info-fg);
+}
+
+.evolution-relative-marker.rejected {
+  stroke: var(--wb-muted);
 }

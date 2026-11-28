@@ -9,6 +9,10 @@ type Round = {
   phase: "m4" | "precision" | "generalization" | "frozen";
   method: string;
   reason: string;
+  change: string;
+  fold: string;
+  relative_baseline: number;
+  relative_score: number | null;
   parent_variant: string | null;
   parent_commit: string | null;
   candidate_variant: string;
@@ -72,6 +76,7 @@ it("matches every evolution number to the parent and candidate scoreboard record
       .map(({ candidate_variant }) => candidate_variant),
   ).toEqual(["candidate/views-review", "candidate/movie"]);
 
+  const baselines = new Map<string, number>();
   for (const [index, round] of rounds.entries()) {
     expect(round.round).toBe(index + 1);
     expect(round.hypothesis).not.toBe("");
@@ -95,6 +100,28 @@ it("matches every evolution number to the parent and candidate scoreboard record
       Math.log(round.latency);
     expect(round.candidate_score).toBeCloseTo(score, 10);
     expect(round.method).not.toBe("");
+    expect(round.change).not.toBe("");
+    const entry =
+      round.phase === "frozen"
+        ? round.candidate_variant.split("/").at(-1)
+        : null;
+    const fold = [round.split, round.clips, entry].filter(Boolean).join("/");
+    expect(round.fold).toBe(fold);
+    if (!baselines.has(fold)) {
+      baselines.set(fold, round.parent_score ?? Number(candidate.score));
+    }
+    const baseline = baselines.get(fold)!;
+    expect(round.relative_baseline).toBeCloseTo(baseline, 10);
+    if (baseline !== 0) {
+      expect(round.relative_score).toBeCloseTo(
+        1 + (Number(candidate.score) - baseline) / Math.abs(baseline),
+        10,
+      );
+    } else {
+      expect(round.relative_score).toBe(
+        Number(candidate.score) === 0 ? 1 : null,
+      );
+    }
     if (round.parent_variant && round.parent_commit)
       expect(round.parent_score).toBeCloseTo(
         Number(lookup(round.parent_variant, round.parent_commit).score),
