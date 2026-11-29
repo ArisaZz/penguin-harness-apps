@@ -3,7 +3,7 @@
 import cv2
 import numpy as np
 
-from calibrated_joints import yaw_matrices
+from calibrated_joints import CV_AXES, yaw_matrices
 from face_heading import HEAD_CROP_EXTENT_M, observe_face, refine_face
 from pose_crop import JOINTS, REFERENCE_HEIGHT
 from subject_pose import load_network, sigmoid
@@ -24,14 +24,63 @@ def heading_context(prediction):
 def detail_pixels(image, k, information):
     radius = 4*np.exp(information[6])
     crops = []
-    focal, principal = k.diagonal()[:2], k[:2, 2]
     for center, extent in ((information[:2], HEAD_CROP_EXTENT_M), (information[2:4], .78)):
-        scale = DETAIL_SIZE*radius/extent
-        offset = DETAIL_SIZE*.5-scale*(center+principal/focal)
-        affine = np.c_[np.diag(scale/focal), offset]
-        crops.append(cv2.warpAffine(image, affine, (DETAIL_SIZE, DETAIL_SIZE), flags=cv2.INTER_LINEAR,
-                                    borderMode=cv2.BORDER_REPLICATE))
+        crops.append(detail_crop(image, k, center, radius, extent))
     return np.concatenate(crops, axis=2).transpose(2, 0, 1)
+
+
+def detail_crop(image, k, center, radius, extent):
+    focal, principal = k.diagonal()[:2], k[:2, 2]
+    scale = DETAIL_SIZE*radius/extent
+    offset = DETAIL_SIZE*.5-scale*(center+principal/focal)
+    affine = np.c_[np.diag(scale/focal), offset]
+    return cv2.warpAffine(image, affine, (DETAIL_SIZE, DETAIL_SIZE), flags=cv2.INTER_LINEAR,
+                          borderMode=cv2.BORDER_REPLICATE)
+
+
+def observe_body_parts(model, image, camera, pixels, information, prediction, index):
+    joints = prediction[:len(JOINTS)*2].reshape(len(JOINTS), 2)
+    feet = joints[9:13].mean(axis=0)
+    crop = detail_crop(image, camera, feet, 4*np.exp(information[6]), .66)
+    geometry = np.r_[information[:4], feet, information[4:7]].astype(np.float32)
+    parts = np.concatenate((pixels, crop.transpose(2, 0, 1)), axis=0)
+    model.setInput(parts[None].astype(np.float32)/255-.5, "parts")
+    model.setInput(geometry[None], "geometry")
+    return np.r_[index, model.forward().ravel(), information[2:4], information[6]]
+
+
+def refine_body_parts(data, position, rotation, samples):
+    if len(samples) < 6:
+        return position, rotation, 0
+    values = np.asarray(samples)
+    indices = values[:, 0].astype(int)
+    direction = values[:, 1:4]
+    direction = direction/np.maximum(.03, np.linalg.norm(direction, axis=1, keepdims=True))
+    front = np.einsum("nij,nj->ni", rotation[indices], direction*CV_AXES)
+    yaw = -np.arctan2(front[:, 0], -front[:, 1])
+    seen = np.asarray([f["subject"]["observed"] for f in data["frames"]])[indices]
+    confidence = seen*sigmoid(values[:, 8])*np.clip((sigmoid(values[:, 7])-.25)/.66, 0., 1.)
+    yaw_weight = confidence*np.clip((.75-abs(yaw))/.35, 0., 1.)
+    fps = data["fps"]
+    changes, support = local_average(indices, yaw[:, None], yaw_weight, len(position), .135*fps)
+    angle = .40*changes.ravel()/np.maximum(.7, support)
+    attitude = yaw_matrices(angle)@rotation
+    center = np.einsum("nij,nj->ni", yaw_matrices(.65*angle), position)
+
+    # Reconcile depth and pelvis image position in camera coordinates, where
+    # the range measurements are independent of the heading adjustment.
+    size = data["subject_height_m"]/REFERENCE_HEIGHT
+    ray = np.c_[values[:, 9:11]+values[:, 4:6]/4, np.ones(len(values))]
+    depth = 4*np.exp(values[:, 11]+values[:, 6])*size
+    measured = ray*depth[:, None]*CV_AXES
+    estimated = -np.einsum("ni,nij->nj", position[indices], rotation[indices])
+    residual = measured-estimated
+    range_weight = confidence*np.clip((.58*size-abs(residual[:, 2]))/(.35*size), 0., 1.)
+    delta, support = local_average(indices, residual, range_weight, len(position), .145*fps)
+    delta = .46*delta/np.maximum(1., support[:, None])
+    center -= np.einsum("nij,nj->ni", attitude, delta)
+    count = int(np.count_nonzero((abs(angle)>.013) | (np.linalg.norm(delta, axis=1)>.006*size)))
+    return center, attitude, count
 
 
 class DetailHeading:
@@ -39,14 +88,17 @@ class DetailHeading:
         self.model = None
         self.metric_model = None
         self.face_model = None
+        self.parts_model = None
         self.samples = []
         self.faces = []
+        self.parts = []
 
     def observe(self, index, image, camera, prediction):
         if self.model is None:
             self.model, _ = load_network("calibrated-detail-heading.onnx")
             self.metric_model, _ = load_network("calibrated-detail-depth.onnx")
             self.face_model, _ = load_network("calibrated-face-heading.onnx")
+            self.parts_model, _ = load_network("calibrated-body-parts.onnx")
         information = heading_context(prediction)
         pixels = detail_pixels(image, camera, information)
         blob = pixels[None].astype(np.float32)/255-.5
@@ -64,6 +116,9 @@ class DetailHeading:
         face = observe_face(self.face_model, blob, information, index)
         if np.isfinite(face).all():
             self.faces.append(face)
+        parts = observe_body_parts(self.parts_model, image, camera, pixels, information, prediction, index)
+        if np.isfinite(parts).all():
+            self.parts.append(parts)
 
     def refine(self, data, position, rotation, quaternion):
         if data["diagnostics"].get("stationary_camera_center"):
@@ -73,9 +128,11 @@ class DetailHeading:
             position, rotation, detail_count = detail
             data["diagnostics"]["detail_heading_frames"] = detail_count
         position, rotation, face_count = refine_face(data, position, rotation, self.faces)
-        if detail is None and not face_count:
+        position, rotation, parts_count = refine_body_parts(data, position, rotation, self.parts)
+        if detail is None and not face_count and not parts_count:
             return None
         data["diagnostics"]["face_heading_frames"] = face_count
+        data["diagnostics"]["body_parts_frames"] = parts_count
         k = data["intrinsics"]
         dimensions = np.array([k["width"], k["height"]])
         focal, principal = np.array([k["fx"], k["fy"]]), np.array([k["cx"], k["cy"]])

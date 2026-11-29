@@ -53,8 +53,38 @@ def verify(path):
                     for v in vectors if v is not None or not partial
                 ):
                     raise ValueError("Invalid world path")
-            anchor_array = arrays[2] if world["frame0_anchor"].get("origin") == "subject_pelvis" else arrays[0]
-            if anchor_array is None or anchor_array[anchor] is None or math.hypot(*anchor_array[anchor]) > 1e-5:
+            origin = world["frame0_anchor"].get("origin")
+            if origin == "ground_contact_pair":
+                pair = world.get("metric_reference", {}).get("ground_contact_pair", {})
+                points = pair.get("sole_points_m")
+                support = pair.get("frames")
+                source_first = frames[0].get("source_frame", 0)
+                source_last = frames[-1].get("source_frame", len(frames)-1)
+                source_anchor = frames[anchor].get("source_frame", anchor)
+                if (world["unit"]!="m" or not isinstance(points,list) or len(points)!=2
+                        or not all(isinstance(point,list) and len(point)==3
+                                   and all(isinstance(value,(int,float)) and math.isfinite(value) for value in point)
+                                   and abs(point[2])<=1e-5 for point in points)
+                        or not isinstance(support,list) or len(support)!=2
+                        or not all(isinstance(index,int) for index in support)
+                        or not source_first<=support[0]<=source_anchor<=support[1]<=source_last
+                        or math.dist(*points)<=1e-5):
+                    raise ValueError("Invalid ground contact pair")
+                if pair.get("mode") == "alternating":
+                    intervals = pair.get("intervals")
+                    if (not isinstance(intervals,list) or len(intervals)!=2
+                            or not all(isinstance(span,list) and len(span)==2
+                                       and all(isinstance(index,int) for index in span)
+                                       for span in intervals)
+                            or not support[0]==intervals[0][0]<=intervals[0][1]
+                            <intervals[1][0]<=intervals[1][1]==support[1]
+                            or source_anchor!=intervals[0][0]):
+                        raise ValueError("Invalid alternating ground contacts")
+                anchor_position = [sum(component)/2 for component in zip(*points,strict=True)]
+            else:
+                anchor_array = arrays[2] if origin == "subject_pelvis" else arrays[0]
+                anchor_position = anchor_array[anchor] if anchor_array is not None else None
+            if anchor_position is None or math.hypot(*anchor_position) > 1e-5:
                 raise ValueError("World anchor is not at the origin")
         scale = world["scale_s"]
         if scale is not None and (not math.isfinite(scale) or scale <= 0 or arrays[0] is None):

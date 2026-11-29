@@ -28,4 +28,6 @@ v11 标定人体权重使用 `eval/train_pose_v11.py --width 96`，以 v10 发�
 
 `calibrated-detail-depth.onnx` 用同一训练素材估计局部骨盆射线和距离。复现时使用 `eval/train_detail_pose.py --standard-heading --metric --epochs 55`。仅用于标定图像序列，按 Apache-2.0 随包分发。SHA-256 为 `de2c4271536efc5a59acb3a0feddb90ff20432acc78eaea1d18b2f5b30383c15`。
 
-`calibrated-face-heading.onnx` 从同一独立训练集拟合头部中心、鼻尖和可见性。标定图像入口按两点的射线、头部距离和鼻尖几何约束计算航向。使用 `eval/train_face_heading.py --epochs 42` 复现，按 Apache-2.0 随包分发。SHA-256 为 `b7c168849e64d86919b69b24c6d8422b3274bb0e063d76c096de72d6f97ae6a2`。
+`calibrated-face-heading.onnx` 在已冻结的头鼻热图上增加头部方向、深度和可见性输出。先运行 `eval/train_face_heading.py --epochs 42`，再运行 `eval/train_face_direction.py --epochs 36`。共享模型仅用于标定图像入口，按 Apache-2.0 随包分发。SHA-256 为 `4dc816655ba0814fcac29ae422dda1124dea9769eec9f1c7e2a45b39049001e1`。
+
+`calibrated-body-parts.onnx` 使用原图中的头、骨盆、双脚三个局部裁剪，监督机位坐标下的朝向、骨盆射线和深度。先运行 `eval/detail_pose_trial.py collect --include-feet`，再用 `eval/train_body_parts.py --epochs 40` 训练。仅标定图像入口使用，按 Apache-2.0 随包分发。SHA-256 为 `e36f06cb4012d3e9a1b06d3614b2941ab097b2b972c395e86dac8fc8e85b13fc`。
