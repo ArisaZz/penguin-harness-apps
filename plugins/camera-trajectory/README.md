@@ -63,20 +63,20 @@ docker run --rm --network none -v /path/job:/job camera-trajectory-cpu \
 
 ## Measurements
 
-The frozen versions ran once on the same 20 new holdout-v8 clips and 2,500 frames, spanning seven fixed focal lengths from 24 to 85 mm. Timing used one logical CPU core and single-threaded OpenCV.
+The tracker was frozen before evaluating holdout-v9 once. The set contains 20 synthetic clips, 2,500 frames, and seven fixed focal lengths from 24 to 85 mm. All three paths used the calibrated synthetic subject height of 1.65 m, one logical CPU core, and single-threaded OpenCV. Unaligned position RMSE compares the original pelvis coordinates directly. ATE first applies a single rigid alignment.
 
-| Entry point | ATE cm before → after | RotErr ° before → after | RPE before → after | CPU ms/frame before → after |
-|---|---:|---:|---:|---:|
-| Calibrated PNG + intrinsics | 33.63 → 33.63 | 6.68 → 6.68 | 4.40 → 4.40 | 8.50 → 8.63 |
-| Default automatic video | 68.37 → 65.01 | 11.47 → 11.32 | 5.95 → 5.87 | 9.90 → 10.53 |
-| Video with correct equivalent focal length | 43.08 → 38.84 | 10.31 → 9.97 | 5.25 → 4.76 | 8.00 → 8.57 |
+| Entry point | Aligned ATE cm | Unaligned position RMSE cm | RotErr ° | RPE | CPU ms/frame |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Calibrated PNG + intrinsics | 47.12 | 74.19 | 11.26 | 6.34 | 8.52 |
+| Default automatic video | 73.98 | 134.14 | 12.91 | 7.78 | 10.34 |
+| Video with correct equivalent focal length | 52.57 | 83.98 | 11.14 | 6.64 | 8.49 |
 
-Default video ATE improved by 3.36 cm, mostly on one 85 mm close-up that switched to the proxy tracker. Video with correct focal length met the 40 cm ATE threshold on v8. The default and calibrated PNG paths missed the prior precision targets. All paths met 20 ms. [Paired results and subsets](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v8-results.md)
+All three paths stayed under 20 ms. The calibrated PNG and default video paths missed their precision targets. Holdout-v9 uses a revised reference and evaluation contract, new samples, and the same tracker as v8. [Reference audit](docs/reference-audit.md) · [Historical v8 comparison](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v8-results.md)
 
 ## Limitations
 
-- Automatic video fell back to 35 mm on 11/20 clips. The two fast 70 mm dollies averaged 124.13 cm with automatic calibration and 20.68 cm with supplied focal length. Two 45 mm strong-perspective clips still had 42–43° rotation error with correct focal length.
-- With simultaneous target and camera motion, mean unaligned position RMSE was 114.90 cm with calibrated frames and 121.54 cm with video. All paths had 0/160 false-visible frames during complete occlusion. Long gaps lack direct subject observations.
-- The ten reference films kept the same world-motion classification and coverage, with less frame-to-frame depth variation. Five also showed better crop consistency. Absolute accuracy was measured on synthetic footage with ground truth.
+- Automatic video fell back to 35 mm on 11 of 20 clips. Supplying the correct focal length gave 52.57 cm ATE. The calibrated PNG path had unaligned position RMSE of 455.47 cm on fast orbit `009` and 289.95 cm on simultaneous motion `018`.
+- All three paths marked 0 of 79 fully occluded frames as visible. Long occlusions leave gaps in direct subject observations and still produce large pose errors.
+- On two real TUM RGB-D clips with independent camera motion capture, world output had relative scale only. On `walking_xyz`, the final displacement direction was off by 120.37°. The ten reference films support qualitative checks. Absolute real-world camera accuracy remains unverified. [Motion-capture comparison](docs/reference-audit.md) · [Qualitative film checks](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-track-results.md)
 
 [Historical source and Blender proxy comparisons](docs/film-preview.jpg)

@@ -23,6 +23,7 @@
     "tools",
     "workbenches/camera-trajectory/tools",
     "docs/evolution.json",
+    "docs/reference-audit.md",
     "docs/film-preview.jpg",
     "docs/trajectory-3d-*.png"
   ],

@@ -69,20 +69,20 @@ docker run --rm --network none -v /path/job:/job camera-trajectory-cpu \
 
 ## 指标
 
-两个冻结版本在同批新 holdout-v8 上各验收一次。20 段、2,500 帧，覆盖 24–85 mm 七档定焦。计时用单逻辑核和 OpenCV 单线程。
+holdout-v9 在冻结后验收一次，20 段、2,500 帧、24–85 mm 七档定焦。合成人体标定身高为 1.65 m，三个入口使用同一先验。计时用单逻辑核和 OpenCV 单线程。原坐标位置 RMSE 直接比较骨盆系坐标，ATE 则允许整段刚体对齐，两者均以厘米报告。
 
-| 入口 | ATE cm 原→新 | RotErr ° 原→新 | RPE 原→新 | CPU ms/帧 原→新 |
-|---|---:|---:|---:|---:|
-| 正式 · PNG + 内参 | 33.63→33.63 | 6.68→6.68 | 4.40→4.40 | 8.50→8.63 |
-| 默认 · 自动视频 | 68.37→65.01 | 11.47→11.32 | 5.95→5.87 | 9.90→10.53 |
-| 视频 · 提供正确等效焦距 | 43.08→38.84 | 10.31→9.97 | 5.25→4.76 | 8.00→8.57 |
+| 入口 | 对齐 ATE cm | 原坐标位置 RMSE cm | RotErr ° | RPE | CPU ms/帧 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 正式 · PNG + 内参 | 47.12 | 74.19 | 11.26 | 6.34 | 8.52 |
+| 默认 · 自动视频 | 73.98 | 134.14 | 12.91 | 7.78 | 10.34 |
+| 视频 · 提供正确等效焦距 | 52.57 | 83.98 | 11.14 | 6.64 | 8.49 |
 
-默认视频 ATE 改善 3.36 cm，主要来自一个重新识别的 85 mm 特写。提供准确焦距的受控入口在 v8 上达到 ATE 40 cm。默认与正式入口仍未达此前精度目标。三个入口都在 20 ms 内。[配对结果与重点子集](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v8-results.md)
+三条入口均在 20 ms 内，正式和默认视频均未达到精度目标。v9 修订了真值与评测契约，使用新样本和原版追踪器。v8 数值作为历史记录保留。[参考轨迹审计](docs/reference-audit.md) · [v8 历史配对](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v8-results.md)
 
 ## 局限
 
-- 默认有 11/20 段回退 35 mm。70 mm 快推轨两段默认 ATE 124.13 cm，给正确焦距为 20.68 cm。两个 45 mm 强透视即使焦距正确仍约有 42–43° 旋转误差。
-- 两段同动的平均未对齐位置 RMSE 为正式 114.90 cm、视频 121.54 cm。三个入口的完全遮挡误报均为 0/160 帧，持续遮挡缺少直接主体观测。
-- 十段真片的世界运动分类与覆盖率相同，主体深度波动下降。五段真片的裁剪前后深度差下降。真片缺少位姿真值，绝对精度以合成留出结果为证据。
+- 自动视频仍有 11/20 段回退 35 mm。指定正确焦距后 ATE 为 52.57 cm。快速环绕 `009` 与同动 `018` 在正式入口的原坐标位置 RMSE 分别为 455.47、289.95 cm。
+- 完全遮挡三入口均为 0/79 帧误报。持续遮挡时缺少直接主体观测，仍有较大位姿误差。
+- 独立动捕的两段 TUM RGB-D 真片中，世界系均只输出相对尺度。`walking_xyz` 的机位末端位移方向误差为 120.37°。十段参考电影只有定性复核，真实机位的绝对厘米精度仍缺少证据。[动捕对照](docs/reference-audit.md#真实相机的独立参考) · [十段真片定性复核](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-track-results.md)
 
-[十段真片逐项复核](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/movie-lens-results.md) · [原片与 Blender 代理的历史对照](docs/film-preview.jpg)
+[原片与 Blender 代理的历史对照](docs/film-preview.jpg)
