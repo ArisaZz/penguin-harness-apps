@@ -218,7 +218,8 @@ def movie_input(images, intrinsics, subject_height, world):
     k = dict(intrinsics)
     lens = k.pop("_lens",None)
     result=_track(chain(opening,buffered,source),k,
-                  "views-review" if use_proxy else "movie-generic",subject_height,world)
+                  "views-review" if use_proxy else "movie-generic",subject_height,world,
+                  refine_video_pose=use_proxy and k.get("estimated",False))
     d=result["diagnostics"]
     d.update(variant="movie",movie_backend="proxy-geometry" if use_proxy else "general-video",
              movie_probe_cpu_ms=cpu,rendered_subject_verified=verified_proxy,late_proxy_verified=late_proxy)
@@ -245,7 +246,7 @@ def track(images, intrinsics, variant=DEFAULT_IMAGE_VARIANT, subject_height=None
     return result
 
 
-def _track(images, intrinsics, variant, subject_height, world):
+def _track(images, intrinsics, variant, subject_height, world, refine_video_pose=False):
     if variant=="movie":
         return movie_input(images,intrinsics,subject_height,world)
     if subject_height is None:
@@ -254,7 +255,7 @@ def _track(images, intrinsics, variant, subject_height, world):
         def baseline(source, k, name, height):
             return _track(source,k,name,height,world)
         return precise_track(images,intrinsics,variant,subject_height,baseline,quaternion,matrix,
-                             background_mask,foreground_box)
+                             background_mask,foreground_box,refine_video_pose)
     use_ground = variant != "baseline"
     use_silhouette = variant not in ("baseline","ground")
     use_smoothing = variant not in ("baseline","ground","silhouette")

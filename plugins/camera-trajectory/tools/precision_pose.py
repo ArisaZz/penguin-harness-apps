@@ -316,12 +316,12 @@ def translation_parameters(parameters, landmarks, observed, frames, size, fps):
 
 
 def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, make_k,
-                  base_mask, detect_box):
+                  base_mask, detect_box, refine_video_pose=False):
     fps=float(intrinsics["fps"])
     # The stored pitch coordinate is measured from the training reference.
     aim=.46*height/REFERENCE_HEIGHT
     review=variant=="views-review"
-    calibrated=review and not intrinsics.get("estimated",False)
+    calibrated=review and (refine_video_pose or not intrinsics.get("estimated",False))
     tc,tw=process_time_ns(),perf_counter_ns()
     k=make_k(intrinsics)
     model_file=("pelvis-landmarks-review.onnx" if review else
@@ -344,17 +344,18 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
     prev_floor=None
     stride=max(1,round(fps/14))
     floor_stride=max(3,round(fps/5))
-    lattice_stride=max(8,round(fps*.40))
-    joint_stride=max(2,round(fps*.16))
+    lattice_stride=max(8,round(fps*(.64 if refine_video_pose else .40)))
+    joint_stride=max(2,round(fps*(.28 if refine_video_pose else .16)))
     last=previous_patch=None
     point_count=len(JOINTS)*2
     extra_start=point_count+4
 
-    def predict(pixels):
+    def predict(pixels, gain):
         blob=pixels/255-.5
         prediction=forward(pose,blob)[0]
-        if supplemental is not None:
-            prediction=.5*(prediction+forward(supplemental,blob)[0])
+        if supplemental is not None and gain:
+            extra=forward(supplemental,blob)[0]
+            prediction=.5*(prediction+extra) if gain==.5 else prediction+gain*(extra-prediction)
         return prediction.ravel()
 
     def observe():
@@ -367,9 +368,11 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
                 body.append(presence_score(presence,pixels))
             if i%stride==0:
                 patch=np.ascontiguousarray(pixels[None],dtype=np.float32)
-                last=predict(patch)
+                last=predict(patch,.8 if refine_video_pose else .5)
                 if visible:
-                    mirrored=predict(np.ascontiguousarray(patch[:,:,:,::-1]))
+                    # Keep the mirrored primary estimate on the video route. One
+                    # supplemental pass avoids a second CPU convolution on each sample.
+                    mirrored=predict(np.ascontiguousarray(patch[:,:,:,::-1]),0. if refine_video_pose else .5)
                     mirror=mirrored[:point_count].reshape(len(JOINTS),2)
                     mirror[:,0]*=-1
                     mirrored[:point_count]=mirror[MIRROR].ravel()
@@ -623,6 +626,7 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
              lattice_gravity_frames=gravity_frames,lattice_metric_frames=metric_floor_frames,
              **({"calibrated_joint_samples":joint_sample_count,"calibrated_joint_yaw_frames":joint_yaw_frames}
                 if calibrated else {}),
+             **({"automatic_video_pose_refinement":True} if refine_video_pose else {}),
              foot_contact_coverage=float(contact_valid.mean()),anatomical_heading_weight=float(heading_support.mean()),
              rotation_high_frequency_deg2=float(np.mean(np.diff(step)**2)) if n>2 else None)
     d["latency_ms"]+=(total_cpu+process_time_ns()-tc)/1e6/n
