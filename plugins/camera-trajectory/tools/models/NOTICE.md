@@ -20,6 +20,6 @@ v10 的默认权重以 v9 发布权重为初始值，用独立种子及多焦距
 
 v11 标定人体权重使用 `eval/train_pose_v11.py --width 96`，以 v10 发布权重初始化，在独立多焦距数据上增加全姿态旋转误差监督。SHA-256 为 `af9454d0b659a22c88c3b7c6cbf66c784f78bbcd29fa9177b3b33bf4aab511f0`。
 
-`pelvis-landmarks-calibrated.onnx` 补充训练时独立改变人物朝向，使用 `eval/train_pose_v11.py` 的 `moderate` 训练族。SHA-256 为 `b3f1e79e755f009f3e7f404d7b3c9dcb56672497ae45e2b38ef2da36fbbaf18b`。
+`pelvis-landmarks-calibrated.onnx` 从 v12 的窄航向模型继续训练，用独立帧对监督镜头航向变化。可用 `eval/v13_train_paired_pose.py --epochs 26` 与 v12 发布权重复现。SHA-256 为 `2920380f4aa676aa9e5cc01d80907191e7b3aa8573462cf5a1a54bf381284578`。
 
 `calibrated-joint-heatmaps.onnx` 用 `eval/train_landmarks_v11.py` 训练。独立读取关节像素置信度，并与标定地面测量结合。SHA-256 为 `15e103029c63f787d4533fafdef1ca234853b76534a686855b5b89a68ef3cdf2`。这两组新增权重按 Apache-2.0 随包分发，仅在用户提供内参或焦距且使用程序化人物路径时计算。

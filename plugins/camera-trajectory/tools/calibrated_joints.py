@@ -6,13 +6,27 @@ import numpy as np
 from calibrated_constraints import supported_interpolation
 from pose_crop import JOINTS, pose_patch
 from subject_pose import forward
+from temporal import gaussian
 
 CV_AXES = np.array([1., -1., -1.])
+YAW_OFFSETS = np.linspace(-.39, .39, 21)
+JOINT_PAIRS = np.array([[1,2], [3,4], [6,5]])
 
 
-def observe_joints(image, camera, model):
-    crop = pose_patch(image, camera)[None, :3].astype(np.float32)/255-.5
-    maps = forward(model, crop)[0][0]
+def yaw_matrices(angles):
+    c, s = np.cos(angles), np.sin(angles)
+    zero = np.zeros(len(angles))
+    return np.stack((np.c_[c,-s,zero], np.c_[s,c,zero], np.c_[zero,zero,np.ones(len(angles))]), axis=1)
+
+
+YAW_MATRICES = yaw_matrices(YAW_OFFSETS)
+
+
+def observe_joints(image, camera, model, crops=None):
+    if crops is None:
+        crops = pose_patch(image, camera)
+    blob = crops[None, :3].astype(np.float32)/255-.5
+    maps = forward(model, blob)[0][0]
     width = maps.shape[-1]
     flat = maps.reshape(len(JOINTS), -1)
     indices = flat.argmax(axis=1)
@@ -132,3 +146,51 @@ def refine_joints(positions, attitudes, observed, samples, size, fps, stationary
         positions = positions+.76*correction[:,:3]
     attitudes = np.array([cv2.Rodrigues(.80*step)[0]@r for r, step in zip(attitudes, correction[:,3:], strict=True)])
     return positions, attitudes, len(points)
+
+
+def measured_yaw(rays, quality, attitude, position, size):
+    pair_quality = quality[JOINT_PAIRS].min(axis=1)
+    best_support = pair_quality[:2].max()
+    if best_support<.13:
+        return None
+    weights = np.clip((pair_quality-.10)/.18, 0, 1)*[1., .55, .22]
+    first, second = JOINT_PAIRS.T
+    observed = rays[first,:2]-rays[second,:2]
+    sensor = attitude*CV_AXES
+    root = -sensor.T@position
+    if root[2]<.8:
+        return None
+    # Compare bilateral spans so a yaw update cannot improve the score by moving the pelvis ray.
+    reprojection = ((JOINTS*size)@YAW_MATRICES)@sensor+root
+    projection = reprojection[:,:,:2]/np.maximum(.25,reprojection[:,:,2:])
+    spans = projection[:,first]-projection[:,second]
+    residual = np.linalg.norm(spans-observed[None], axis=2)
+    cost = np.sum(weights*np.sqrt(.008**2+residual**2), axis=1)+.012*YAW_OFFSETS**2
+    chosen = int(np.argmin(cost))
+    if abs(YAW_OFFSETS[chosen])>.34 or cost[chosen]>.031:
+        return None
+    if np.max(np.linalg.norm(spans[-1,:2]-spans[0,:2], axis=1))<.013:
+        return None
+    confidence = np.clip((np.clip(best_support, .12, .5)-.10)/.15, .12, 1.)
+    return YAW_OFFSETS[chosen], confidence
+
+
+def refine_joint_yaw(positions, attitudes, observed, samples, size, fps, stationary):
+    if len(samples)<6:
+        return positions, attitudes, 0
+    changes, confidence = np.zeros(len(positions)), np.zeros(len(positions))
+    for i, (rays, quality) in samples:
+        if observed[i] and np.isfinite(rays).all():
+            match = measured_yaw(rays, quality, attitudes[i], positions[i], size)
+            if match is not None:
+                changes[i], confidence[i] = match
+    if np.count_nonzero(confidence)<6:
+        return positions, attitudes, 0
+    window = max(1.,.20*fps)
+    support = gaussian(confidence[:,None],window).ravel()
+    yaw = gaussian((changes*confidence)[:,None],window).ravel()/np.maximum(.08,support)
+    yaw *= .75*np.clip(support/.24,0,1)
+    rotation = yaw_matrices(yaw)
+    if not stationary:
+        positions = np.einsum("nij,nj->ni",rotation,positions)
+    return positions, rotation@attitudes, int(np.count_nonzero(abs(yaw)>.013))

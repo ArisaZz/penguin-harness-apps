@@ -2243,6 +2243,147 @@
       "total": 92.1343025562712,
       "improvement_total": 0,
       "retreat_reason": null
+    },
+    {
+      "round": 48,
+      "phase": "frozen",
+      "label": "v13 正式入口",
+      "method": "v13 正式入口",
+      "kind": "round",
+      "date": "2026-11-29T11:13:06+00:00",
+      "hypothesis": "在冻结参数后的留出集上检验位置误差、旋转误差与耗时目标。",
+      "reason": "",
+      "parent_variant": "baseline/views-review",
+      "parent_commit": "cd2b12c4097c25417b421b00b8d745ded4cbe253",
+      "parent_score": 6.858449036697657,
+      "parent_metrics": {
+        "ATE": 23.979850227318003,
+        "RotErr": 4.07144162646839,
+        "RPE": 3.742201772963697,
+        "latency": 11.4568064612
+      },
+      "candidate_variant": "candidate/views-review",
+      "candidate_score": 7.044592883510334,
+      "fold": "holdout-v13/20/views-review",
+      "relative_baseline": 6.858449036697657,
+      "relative_score": 1.0271408077564874,
+      "change": "同批冻结配对 · 帧对动作监督及关节跨度校正",
+      "ATE": 23.34965498190397,
+      "RotErr": 4.009116613341748,
+      "RPE": 3.603410399323047,
+      "latency": 12.2559821772,
+      "decision": "验收",
+      "commit": "2fec93be6cd4265ea547dc1fcdd218406b2e549e",
+      "split": "holdout-v13",
+      "clips": 20,
+      "measured": {
+        "E": 1.0,
+        "A": 0.02622540235886967
+      },
+      "capability": {
+        "A": 0.8280285929612293,
+        "W": 1.0,
+        "R": 0.9936507936507937,
+        "E": 1.0
+      },
+      "improvement": {},
+      "total": 92.1343025562712,
+      "improvement_total": 0,
+      "retreat_reason": null
+    },
+    {
+      "round": 49,
+      "phase": "frozen",
+      "label": "v13 自动视频",
+      "method": "v13 自动视频",
+      "kind": "round",
+      "date": "2026-11-29T11:13:06+00:00",
+      "hypothesis": "在冻结参数后的留出集上检验位置误差、旋转误差与耗时目标。",
+      "reason": "",
+      "parent_variant": "baseline/movie",
+      "parent_commit": "cd2b12c4097c25417b421b00b8d745ded4cbe253",
+      "parent_score": 2.8618527700579928,
+      "parent_metrics": {
+        "ATE": 41.47411719180139,
+        "RotErr": 6.2228161953215615,
+        "RPE": 6.307239616473131,
+        "latency": 15.5054410168
+      },
+      "candidate_variant": "candidate/movie",
+      "candidate_score": 2.8451408327870746,
+      "fold": "holdout-v13/20/movie",
+      "relative_baseline": 2.8618527700579928,
+      "relative_score": 0.9941604482782043,
+      "change": "同批冻结配对 · 默认自动焦距路径保持一致",
+      "ATE": 41.47411719180139,
+      "RotErr": 6.2228161953215615,
+      "RPE": 6.307239616473131,
+      "latency": 15.7667443352,
+      "decision": "验收",
+      "commit": "2fec93be6cd4265ea547dc1fcdd218406b2e549e",
+      "split": "holdout-v13",
+      "clips": 20,
+      "measured": {
+        "E": 1.0,
+        "A": 0.0
+      },
+      "capability": {
+        "A": 0.8280285929612293,
+        "W": 1.0,
+        "R": 0.9936507936507937,
+        "E": 1.0
+      },
+      "improvement": {},
+      "total": 92.1343025562712,
+      "improvement_total": 0,
+      "retreat_reason": null
+    },
+    {
+      "round": 50,
+      "phase": "frozen",
+      "label": "v13 已知焦距",
+      "method": "v13 已知焦距",
+      "kind": "round",
+      "date": "2026-11-29T11:13:06+00:00",
+      "hypothesis": "在冻结参数后的留出集上检验位置误差、旋转误差与耗时目标。",
+      "reason": "",
+      "parent_variant": "baseline/movie-known-focal",
+      "parent_commit": "cd2b12c4097c25417b421b00b8d745ded4cbe253",
+      "parent_score": 6.839253803623489,
+      "parent_metrics": {
+        "ATE": 24.056955234808584,
+        "RotErr": 4.15633600440964,
+        "RPE": 3.6843677882525023,
+        "latency": 11.429472652
+      },
+      "candidate_variant": "candidate/movie-known-focal",
+      "candidate_score": 7.07717173882744,
+      "fold": "holdout-v13/20/movie-known-focal",
+      "relative_baseline": 6.839253803623489,
+      "relative_score": 1.0347871188926927,
+      "change": "同折加入已知信息 · 使用给定内参与航向校正",
+      "ATE": 23.21093865441267,
+      "RotErr": 4.077658221663555,
+      "RPE": 3.571640625407892,
+      "latency": 11.9626932928,
+      "decision": "验收",
+      "commit": "2fec93be6cd4265ea547dc1fcdd218406b2e549e",
+      "split": "holdout-v13",
+      "clips": 20,
+      "measured": {
+        "E": 1.0,
+        "A": 0.028230967388378922
+      },
+      "capability": {
+        "A": 0.8280285929612293,
+        "W": 1.0,
+        "R": 0.9936507936507937,
+        "E": 1.0
+      },
+      "improvement": {},
+      "total": 92.1343025562712,
+      "improvement_total": 0,
+      "retreat_reason": null
     }
   ]
 }

@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from calibrated_constraints import measure_floor, refine_floor
-from calibrated_joints import observe_joints, refine_joints
+from calibrated_joints import observe_joints, refine_joints, refine_joint_yaw
 from camera_refinement import heading, orbit_heading, plane_observations, rapid_orbit, refine_camera_translation
 from floor_pose import floor_normal, ground_motion
 from foreground import torso_evidence
@@ -330,7 +330,7 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
     supplemental=load_network("pelvis-landmarks-calibrated.onnx") if calibrated else None
     presence=load_network("proxy-presence.onnx") if review else None
     samples,floor,ratios,visibility,body,keypoint_disagreement=[],[],[],[],[],[]
-    lattice, joint_samples=[],[]
+    lattice, joint_samples, yaw_samples=[],[],[]
     joint_model=None
     total_cpu=process_time_ns()-tc if calibrated else 0
     total_wall=perf_counter_ns()-tw if calibrated else 0
@@ -345,6 +345,7 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
     stride=max(1,round(fps/14))
     floor_stride=max(3,round(fps/5))
     lattice_stride=max(8,round(fps*.40))
+    joint_stride=max(2,round(fps*.16))
     last=previous_patch=None
     point_count=len(JOINTS)*2
     extra_start=point_count+4
@@ -388,14 +389,17 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
                     visibility.append((i,[shape]))
                     previous_patch=pixels
                 samples.append((i,last))
-            if review and i%lattice_stride==0:
-                floor_sample=measure_floor(image,k)
+            floor_sample=measure_floor(image,k) if review and i%lattice_stride==0 else None
+            if floor_sample is not None:
+                lattice.append((i,floor_sample))
+            if calibrated and (floor_sample is not None or i%joint_stride==0):
+                if joint_model is None:
+                    joint_model=load_network("calibrated-joint-heatmaps.onnx")
+                joints=observe_joints(image,k,joint_model,pixels)
                 if floor_sample is not None:
-                    lattice.append((i,floor_sample))
-                    if calibrated:
-                        if joint_model is None:
-                            joint_model=load_network("calibrated-joint-heatmaps.onnx")
-                        joint_samples.append((i,floor_sample,observe_joints(image,k,joint_model)))
+                    joint_samples.append((i,floor_sample,joints))
+                if i%joint_stride==0:
+                    yaw_samples.append((i,joints))
             if detector is not None and i%floor_stride==0:
                 h,w=image.shape[:2]
                 target=(round(w*min(1.,400/max(h,w))),round(h*min(1.,400/max(h,w))))
@@ -466,7 +470,7 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
     independent_position=False
     orbit_correction=False
     background_translation=False
-    gravity_frames=metric_floor_frames=joint_sample_count=0
+    gravity_frames=metric_floor_frames=joint_sample_count=joint_yaw_frames=0
     if variant=="facing":
         offset=circular_mean(wrapped(yaw-base_yaw),confidence)
         c,s=np.cos(offset),np.sin(offset)
@@ -583,6 +587,9 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
                 positions,attitudes,joint_sample_count=refine_joints(
                     positions,attitudes,observed,joint_samples,size,fps,static_center
                 )
+                positions,attitudes,joint_yaw_frames=refine_joint_yaw(
+                    positions,attitudes,observed,yaw_samples,size,fps,static_center
+                )
         anchors,depth=camera_ray(positions,attitudes)
         pixels=(anchors*k.diagonal()[:2]+k[:2,2])/[dimensions["width"],dimensions["height"]]
         previous=None
@@ -614,7 +621,8 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
              independent_translation_head=independent_position,
              orbit_endpoint_corrected=orbit_correction,background_window_translation=background_translation,
              lattice_gravity_frames=gravity_frames,lattice_metric_frames=metric_floor_frames,
-             **({"calibrated_joint_samples":joint_sample_count} if calibrated else {}),
+             **({"calibrated_joint_samples":joint_sample_count,"calibrated_joint_yaw_frames":joint_yaw_frames}
+                if calibrated else {}),
              foot_contact_coverage=float(contact_valid.mean()),anatomical_heading_weight=float(heading_support.mean()),
              rotation_high_frequency_deg2=float(np.mean(np.diff(step)**2)) if n>2 else None)
     d["latency_ms"]+=(total_cpu+process_time_ns()-tc)/1e6/n
