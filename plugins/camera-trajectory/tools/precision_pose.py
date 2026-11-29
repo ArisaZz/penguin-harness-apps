@@ -316,7 +316,7 @@ def translation_parameters(parameters, landmarks, observed, frames, size, fps):
 
 
 def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, make_k,
-                  base_mask, detect_box, refine_video_pose=False):
+                  base_mask, detect_box, refine_video_pose=False, detail_heading=None):
     fps=float(intrinsics["fps"])
     # The stored pitch coordinate is measured from the training reference.
     aim=.46*height/REFERENCE_HEIGHT
@@ -385,6 +385,8 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
                         delta=(last[:point_count]-mirrored[:point_count]).reshape(len(JOINTS),2)
                         keypoint_disagreement.append((i,[np.median(np.linalg.norm(delta[[0,3,4,5,7,8]],axis=1))]))
                     last=(last+mirrored)*.5
+                    if detail_heading is not None:
+                        detail_heading.observe(i,image,k,last)
                     shape=torso_evidence(pixels,last[:point_count].reshape(len(JOINTS),2),previous_patch)
                     if review and len(last)>extra_start+6:
                         primary=float(sigmoid(last[extra_start+6]))

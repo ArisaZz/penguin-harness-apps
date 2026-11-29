@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 
 from floor_signature import flat_render_support, suitable_proxy_view, verified_proxy_views
+from detail_heading import DetailHeading
 from lens_refinement import refine_video_lens
 from foreground import background_mask, foreground_box
 from ground import ground_step, vanishing_axes
@@ -236,9 +237,10 @@ def movie_input(images, intrinsics, subject_height, world):
 
 def track(images, intrinsics, variant=DEFAULT_IMAGE_VARIANT, subject_height=None):
     world = WorldTrack(follow)
-    result = _track(images, intrinsics, variant, subject_height, world)
+    detail = DetailHeading() if variant=="views-review" and not intrinsics.get("estimated",False) else None
+    result = _track(images, intrinsics, variant, subject_height, world, detail_heading=detail)
     cpu, wall = process_time_ns(), perf_counter_ns()
-    world.fit(result, quaternion)
+    world.fit(result, quaternion, detail)
     count = len(result["frames"])
     result["diagnostics"]["world_fit_cpu_ms"] = (process_time_ns()-cpu)/1e6/count
     result["diagnostics"]["latency_ms"] += result["diagnostics"]["world_fit_cpu_ms"]
@@ -246,7 +248,7 @@ def track(images, intrinsics, variant=DEFAULT_IMAGE_VARIANT, subject_height=None
     return result
 
 
-def _track(images, intrinsics, variant, subject_height, world, refine_video_pose=False):
+def _track(images, intrinsics, variant, subject_height, world, refine_video_pose=False, detail_heading=None):
     if variant=="movie":
         return movie_input(images,intrinsics,subject_height,world)
     if subject_height is None:
@@ -255,7 +257,7 @@ def _track(images, intrinsics, variant, subject_height, world, refine_video_pose
         def baseline(source, k, name, height):
             return _track(source,k,name,height,world)
         return precise_track(images,intrinsics,variant,subject_height,baseline,quaternion,matrix,
-                             background_mask,foreground_box,refine_video_pose)
+                             background_mask,foreground_box,refine_video_pose,detail_heading)
     use_ground = variant != "baseline"
     use_silhouette = variant not in ("baseline","ground")
     use_smoothing = variant not in ("baseline","ground","silhouette")

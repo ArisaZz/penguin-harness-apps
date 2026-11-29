@@ -213,7 +213,7 @@ class WorldTrack:
         self.edges.append((current.frame, a, b))
         self.anchor = current
 
-    def fit(self, data, quaternion):
+    def fit(self, data, quaternion, detail_heading=None):
         if self.last.frame != self.anchor.frame:
             self.add_edge(self.last)
         n = len(data["frames"])
@@ -280,11 +280,17 @@ class WorldTrack:
         fixed = not self.cut and model_counts["translation"] == 0 and model_counts["unobservable"] <= .42*total
         info = data.get("diagnostics", {})
         calibrated_proxy = info.get("variant")=="views-review" or info.get("movie_backend")=="proxy-geometry"
-        if fixed and calibrated_proxy and trusted.all():
+        near_fixed = (detail_heading is not None and metric and rotation_coverage>=.78
+                      and np.max(np.linalg.norm(translations-translations[0],axis=1))*scale<.025)
+        if (fixed or near_fixed) and calibrated_proxy and trusted.all():
             refined = fixed_center(data,root,r_relative,attitudes@BLENDER_TO_CV,quaternion)
             if refined is not None:
                 root,r_relative,pelvis_in_camera = refined
                 info["static_world_and_pelvis"] = True
+        if detail_heading is not None and not (fixed or near_fixed or self.cut):
+            refined = detail_heading.refine(data,root,r_relative,quaternion)
+            if refined is not None:
+                root,r_relative,pelvis_in_camera = refined
         relative = False
         if not self.cut and not metric and not fixed:
             ground_relative = model_counts["translation"] > 0 and trusted.mean() >= .74 and bool(measured)

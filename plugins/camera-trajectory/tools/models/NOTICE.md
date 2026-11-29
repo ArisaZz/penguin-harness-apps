@@ -23,3 +23,7 @@ v11 标定人体权重使用 `eval/train_pose_v11.py --width 96`，以 v10 发�
 `pelvis-landmarks-calibrated.onnx` 从 v12 的窄航向模型继续训练，用独立帧对监督镜头航向变化。可用 `eval/v13_train_paired_pose.py --epochs 26` 与 v12 发布权重复现。SHA-256 为 `2920380f4aa676aa9e5cc01d80907191e7b3aa8573462cf5a1a54bf381284578`。
 
 `calibrated-joint-heatmaps.onnx` 用 `eval/train_landmarks_v11.py` 训练。独立读取关节像素置信度，并与标定地面测量结合。SHA-256 为 `15e103029c63f787d4533fafdef1ca234853b76534a686855b5b89a68ef3cdf2`。这两组新增权重按 Apache-2.0 随包分发，仅在用户提供内参或焦距且使用程序化人物路径时计算。
+
+`calibrated-detail-heading.onnx` 使用原始图像中的头部和骨盆局部区域，按 Blender 帧对的航向变化监督训练。仅用于标定图像序列，按 Apache-2.0 随包分发。拟合使用 `eval/detail_pose_trial.py collect` 和 `eval/train_detail_pose.py --standard-heading --epochs 48`。SHA-256 为 `3acd4cc91f694f4caa178c3009e9e35a25ab5de308b4103686745f60ccbb4bcf`。
+
+`calibrated-detail-depth.onnx` 用同一训练素材估计局部骨盆射线和距离。复现时使用 `eval/train_detail_pose.py --standard-heading --metric --epochs 55`。仅用于标定图像序列，按 Apache-2.0 随包分发。SHA-256 为 `de2c4271536efc5a59acb3a0feddb90ff20432acc78eaea1d18b2f5b30383c15`。
