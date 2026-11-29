@@ -63,19 +63,19 @@ docker run --rm --network none -v /path/job:/job camera-trajectory-cpu \
 
 ## Measurements
 
-We compared the frozen previous and new trackers on the same 20 new holdout-v10 clips, covering 2,500 frames and seven fixed focal lengths from 24 to 85 mm. All paths used a calibrated synthetic subject height of 1.65 m, one logical CPU core, and single-threaded OpenCV. Unaligned position RMSE compares the original pelvis coordinates. ATE applies a single rigid alignment.
+We compared frozen versions once on 20 new holdout-v11 clips after checking the Blender references and frame timestamps. The set contains 2,500 frames at seven fixed focal lengths from 24 to 85 mm. All paths used the synthetic subject's calibrated height of 1.65 m. Timing used one logical CPU core and single-threaded OpenCV. Unaligned position RMSE compares the original pelvis-frame coordinates. ATE uses one whole-trajectory rigid alignment.
 
 | Entry point | Aligned ATE cm | Unaligned position RMSE cm | RotErr ° | RPE | CPU ms/frame |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Calibrated PNG + intrinsics | 33.56 → 23.14 | 45.66 → 33.77 | 6.56 → 4.91 | 4.97 → 3.74 | 8.62 → 8.55 |
-| Default automatic video | 60.70 → 55.71 | 96.40 → 94.15 | 7.86 → 8.22 | 6.57 → 6.42 | 10.48 → 10.50 |
-| Video with correct equivalent focal length | 29.60 → 22.52 | 44.22 → 32.97 | 6.30 → 4.82 | 4.60 → 3.65 | 8.61 → 8.64 |
+| Calibrated PNG + intrinsics | 29.17 → 26.27 | 43.42 → 38.85 | 5.92 → 4.68 | 4.98 → 4.74 | 8.62 → 10.68 |
+| Default automatic video | 52.88 → 23.54 | 88.89 → 38.45 | 7.15 → 4.44 | 5.28 → 3.83 | 10.47 → 15.28 |
+| Video with correct equivalent focal length | 25.42 → 22.29 | 39.70 → 35.26 | 5.65 → 4.46 | 3.98 → 3.92 | 8.50 → 10.67 |
 
-The calibrated path missed the 15 cm and 3° targets. Default video missed the 40 cm target. All paths averaged under 20 ms per frame. Default video ATE fell by 4.99 cm and mean rotation error rose by 0.36°. The update retrains the procedural human proxy model and confirms the proxy in later frames when the opening provides supporting scene evidence. [Reference audit and previous results](docs/reference-audit.md)
+Default video met the 40 cm target. Calibrated images still missed the 15 cm and 3° targets. The automatic lens estimate uses a shared floor lattice or a verified proxy prior, with 4 of 20 clips falling back to 35 mm. All three paths averaged under 20 ms per frame. [Reference checks and paired results](docs/reference-audit.md)
 
 ## Limitations
 
-- Automatic video fell back to 35 mm on 13 of 20 clips. Supplying the correct equivalent focal length gave 22.52 cm ATE. With simultaneous camera and subject motion, mean unaligned position RMSE was 64.60 cm for calibrated images and 64.00 cm for default video.
-- The improvement applies to the procedural proxy path. All ten reference films stayed on the same general video path with identical outputs. Two real TUM RGB-D clips with independent camera motion capture still yielded relative scale only. On `walking_xyz`, the world-camera endpoint direction remains off by 120.37°. [Independent camera reference](docs/reference-audit.md) · [Qualitative film review](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-track-results.md)
+- These precision gains were measured on procedural proxies. The calibrated fast orbit `009` reached 133.27 cm ATE. The two strong-perspective clips averaged 44.19 cm and 11.70° with calibrated input.
+- All ten reference films kept their general-video path and identical trajectory output. The two real TUM RGB-D motion-capture sequences still have relative scale only. The `walking_xyz` world-camera endpoint direction is off by 120.37°. [Motion-capture reference](docs/reference-audit.md) · [Qualitative film review](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-track-results.md)
 
 [Historical source and Blender proxy comparisons](docs/film-preview.jpg)

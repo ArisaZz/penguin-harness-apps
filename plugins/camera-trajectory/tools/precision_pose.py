@@ -5,6 +5,7 @@ from time import perf_counter_ns, process_time_ns
 import cv2
 import numpy as np
 
+from calibrated_constraints import measure_floor, refine_floor
 from camera_refinement import heading, orbit_heading, plane_observations, rapid_orbit, refine_camera_translation
 from floor_pose import floor_normal, ground_motion
 from foreground import torso_evidence
@@ -325,6 +326,7 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
     pose=load_network(model_file)
     presence=load_network("proxy-presence.onnx") if review else None
     samples,floor,ratios,visibility,body,keypoint_disagreement=[],[],[],[],[],[]
+    lattice=[]
     total_cpu=total_wall=0
     fused=variant in ("fusion","fusion-strong","views-fusion","views-grid")
     strong=variant in ("fusion-strong","views-fusion","views-grid")
@@ -336,6 +338,7 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
     prev_floor=None
     stride=max(1,round(fps/14))
     floor_stride=max(3,round(fps/5))
+    lattice_stride=max(8,round(fps*.40))
     last=previous_patch=None
     point_count=len(JOINTS)*2
     extra_start=point_count+4
@@ -372,6 +375,10 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
                     visibility.append((i,[shape]))
                     previous_patch=pixels
                 samples.append((i,last))
+            if review and i%lattice_stride==0:
+                floor_sample=measure_floor(image,k)
+                if floor_sample is not None:
+                    lattice.append((i,floor_sample))
             if detector is not None and i%floor_stride==0:
                 h,w=image.shape[:2]
                 target=(round(w*min(1.,400/max(h,w))),round(h*min(1.,400/max(h,w))))
@@ -442,6 +449,7 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
     independent_position=False
     orbit_correction=False
     background_translation=False
+    gravity_frames=metric_floor_frames=0
     if variant=="facing":
         offset=circular_mean(wrapped(yaw-base_yaw),confidence)
         c,s=np.cos(offset),np.sin(offset)
@@ -550,6 +558,10 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
             else:
                 positions,background_translation=refine_camera_translation(
                     positions,attitudes,geometry,targets,observed,observations,size,fps)
+        if review:
+            positions,attitudes,gravity_frames,metric_floor_frames=refine_floor(
+                positions,attitudes,landmarks,observed,lattice,size,fps,static_center
+            )
         anchors,depth=camera_ray(positions,attitudes)
         pixels=(anchors*k.diagonal()[:2]+k[:2,2])/[dimensions["width"],dimensions["height"]]
         previous=None
@@ -580,6 +592,7 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
              background_residual_weight=flow_residual_weight,stationary_camera_center=static_center,
              independent_translation_head=independent_position,
              orbit_endpoint_corrected=orbit_correction,background_window_translation=background_translation,
+             lattice_gravity_frames=gravity_frames,lattice_metric_frames=metric_floor_frames,
              foot_contact_coverage=float(contact_valid.mean()),anatomical_heading_weight=float(heading_support.mean()),
              rotation_high_frequency_deg2=float(np.mean(np.diff(step)**2)) if n>2 else None)
     d["latency_ms"]+=(total_cpu+process_time_ns()-tc)/1e6/n

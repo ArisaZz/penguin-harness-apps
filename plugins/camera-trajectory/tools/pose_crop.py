@@ -15,13 +15,13 @@ JOINTS = np.array([
 MIRROR = np.array([0,2,1,4,3,5,6,7,8,10,9,12,11])
 
 
-def pose_patch(image, k):
+def pose_patch(image, k, size=PATCH_SIZE):
     crops = []
     for width, offset_y in ((.77,.14),(.425,.01)):
-        step = PATCH_SIZE / width
+        step = size / width
         ax,ay = step / k[0,0], step / k[1,1]
-        transform = np.array([[ax,0.,PATCH_SIZE*.5 - ax*k[0,2]],
-                              [0.,ay,PATCH_SIZE*.5 - ay*k[1,2] - offset_y*step]])
-        crops.append(cv2.warpAffine(image,transform,(PATCH_SIZE,PATCH_SIZE),
+        transform = np.array([[ax,0.,size*.5 - ax*k[0,2]],
+                              [0.,ay,size*.5 - ay*k[1,2] - offset_y*step]])
+        crops.append(cv2.warpAffine(image,transform,(size,size),
                                     flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE))
     return np.concatenate(crops,axis=2).transpose(2,0,1)

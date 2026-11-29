@@ -1197,6 +1197,14 @@ function displayMetrics(job) {
         "Repeated square floor tiles support this focal length.",
         "抽样帧里重复的方形地砖支持该焦距。",
       ),
+      "tile-lattice": t(
+        "A common floor lattice explains several square tiles across sampled views.",
+        "抽样帧里多个方格符合共享的透视地面网格。",
+      ),
+      "proxy-focal-prior": t(
+        "A focal prior agreed across views and the rendered subject was verified.",
+        "抽样帧的焦距先验一致，且已确认程序化人体。",
+      ),
       "default-35mm": t(
         "Ground evidence was insufficient. Using the 35 mm default.",
         "地面证据不足，使用默认 35 mm。",
@@ -1217,8 +1225,8 @@ function displayMetrics(job) {
     if (supplied) quality.removeAttribute("title");
     else
       quality.title = t(
-        "Confidence reflects agreement across sampled views of the floor.",
-        "可信度表示抽样帧之间地面观测的一致程度。",
+        "Confidence reflects support across sampled frames for this estimate.",
+        "可信度表示抽样帧对这次焦距估计的支持程度。",
       );
   } else quality.removeAttribute("title");
   actions.append(

@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 
 from floor_signature import flat_render_support, suitable_proxy_view, verified_proxy_views
+from lens_refinement import refine_video_lens
 from foreground import background_mask, foreground_box
 from ground import ground_step, vanishing_axes
 from movie_intrinsics import calibrate_video
@@ -117,6 +118,7 @@ def movie_open(path, focal_mm=None):
         return images,k
     cpu,wall = process_time_ns(),perf_counter_ns()
     calibrated,details = calibrate_video(path,k["width"],k["height"])
+    calibrated,details = refine_video_lens(path,k["width"],k["height"],calibrated,details)
     k.update(calibrated)
     k["_lens"] = (details,(process_time_ns()-cpu)/1e6,(perf_counter_ns()-wall)/1e6)
     return images,k

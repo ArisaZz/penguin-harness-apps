@@ -6,6 +6,7 @@ import math
 import cv2
 import numpy as np
 
+from calibrated_constraints import fixed_center
 from world_motion import Motion, choose_motion, continuing_pose, cost, overlap, relative_translation
 
 
@@ -277,6 +278,13 @@ class WorldTrack:
         metric = (not self.cut and not long_gap and ground_coverage >= .65
                   and trusted.mean() >= .88 and scale is not None and model_counts["translation"] > 0)
         fixed = not self.cut and model_counts["translation"] == 0 and model_counts["unobservable"] <= .42*total
+        info = data.get("diagnostics", {})
+        calibrated_proxy = info.get("variant")=="views-review" or info.get("movie_backend")=="proxy-geometry"
+        if fixed and calibrated_proxy and trusted.all():
+            refined = fixed_center(data,root,r_relative,attitudes@BLENDER_TO_CV,quaternion)
+            if refined is not None:
+                root,r_relative,pelvis_in_camera = refined
+                info["static_world_and_pelvis"] = True
         relative = False
         if not self.cut and not metric and not fixed:
             ground_relative = model_counts["translation"] > 0 and trusted.mean() >= .74 and bool(measured)
