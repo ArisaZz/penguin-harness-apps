@@ -27,3 +27,5 @@ v11 标定人体权重使用 `eval/train_pose_v11.py --width 96`，以 v10 发�
 `calibrated-detail-heading.onnx` 使用原始图像中的头部和骨盆局部区域，按 Blender 帧对的航向变化监督训练。仅用于标定图像序列，按 Apache-2.0 随包分发。拟合使用 `eval/detail_pose_trial.py collect` 和 `eval/train_detail_pose.py --standard-heading --epochs 48`。SHA-256 为 `3acd4cc91f694f4caa178c3009e9e35a25ab5de308b4103686745f60ccbb4bcf`。
 
 `calibrated-detail-depth.onnx` 用同一训练素材估计局部骨盆射线和距离。复现时使用 `eval/train_detail_pose.py --standard-heading --metric --epochs 55`。仅用于标定图像序列，按 Apache-2.0 随包分发。SHA-256 为 `de2c4271536efc5a59acb3a0feddb90ff20432acc78eaea1d18b2f5b30383c15`。
+
+`calibrated-face-heading.onnx` 从同一独立训练集拟合头部中心、鼻尖和可见性。标定图像入口按两点的射线、头部距离和鼻尖几何约束计算航向。使用 `eval/train_face_heading.py --epochs 42` 复现，按 Apache-2.0 随包分发。SHA-256 为 `b7c168849e64d86919b69b24c6d8422b3274bb0e063d76c096de72d6f97ae6a2`。

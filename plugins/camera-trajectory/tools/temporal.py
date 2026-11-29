@@ -17,6 +17,17 @@ def gaussian(values, sigma):
     return np.column_stack([np.convolve(x,weights,mode="valid") for x in padded.T])
 
 
+def local_average(index, values, weights, count, sigma):
+    """Accumulate Gaussian-weighted values and support from sparse observations."""
+    radius = min(count-1, max(1, round(3*sigma)))
+    kernel = np.exp(-.5*(np.arange(-radius, radius+1)/sigma)**2)
+    sparse = np.zeros((values.shape[1]+1, count))
+    sparse[:-1, index] = (values*weights[:, None]).T
+    sparse[-1, index] = weights
+    filtered = np.array([np.convolve(row, kernel, mode="full")[radius:radius+count] for row in sparse])
+    return filtered[:-1].T, filtered[-1]
+
+
 def adaptive_smooth(values, fps, velocity_scale, quiet=.17, active=.045):
     """Use a short symmetric window when the measured motion is coherent and fast."""
     fast = gaussian(values, max(.65, fps*active))

@@ -4,9 +4,10 @@ import cv2
 import numpy as np
 
 from calibrated_joints import yaw_matrices
+from face_heading import HEAD_CROP_EXTENT_M, observe_face, refine_face
 from pose_crop import JOINTS, REFERENCE_HEIGHT
 from subject_pose import load_network, sigmoid
-from temporal import gaussian
+from temporal import gaussian, local_average
 
 DETAIL_SIZE = 48
 
@@ -24,7 +25,7 @@ def detail_pixels(image, k, information):
     radius = 4*np.exp(information[6])
     crops = []
     focal, principal = k.diagonal()[:2], k[:2, 2]
-    for center, extent in ((information[:2], .41), (information[2:4], .78)):
+    for center, extent in ((information[:2], HEAD_CROP_EXTENT_M), (information[2:4], .78)):
         scale = DETAIL_SIZE*radius/extent
         offset = DETAIL_SIZE*.5-scale*(center+principal/focal)
         affine = np.c_[np.diag(scale/focal), offset]
@@ -33,26 +34,19 @@ def detail_pixels(image, k, information):
     return np.concatenate(crops, axis=2).transpose(2, 0, 1)
 
 
-def local_average(index, values, weights, count, sigma):
-    radius = min(count-1, max(1, round(3*sigma)))
-    kernel = np.exp(-.5*(np.arange(-radius, radius+1)/sigma)**2)
-    sparse = np.zeros((values.shape[1]+1, count))
-    sparse[:-1, index] = (values*weights[:, None]).T
-    sparse[-1, index] = weights
-    filtered = np.array([np.convolve(row, kernel, mode="full")[radius:radius+count] for row in sparse])
-    return filtered[:-1].T, filtered[-1]
-
-
 class DetailHeading:
     def __init__(self):
         self.model = None
         self.metric_model = None
+        self.face_model = None
         self.samples = []
+        self.faces = []
 
     def observe(self, index, image, camera, prediction):
         if self.model is None:
             self.model, _ = load_network("calibrated-detail-heading.onnx")
             self.metric_model, _ = load_network("calibrated-detail-depth.onnx")
+            self.face_model, _ = load_network("calibrated-face-heading.onnx")
         information = heading_context(prediction)
         pixels = detail_pixels(image, camera, information)
         blob = pixels[None].astype(np.float32)/255-.5
@@ -67,10 +61,45 @@ class DetailHeading:
                   du/5+information[2], dv/5+information[3])
         if np.isfinite(sample).all():
             self.samples.append(sample)
+        face = observe_face(self.face_model, blob, information, index)
+        if np.isfinite(face).all():
+            self.faces.append(face)
 
     def refine(self, data, position, rotation, quaternion):
+        if data["diagnostics"].get("stationary_camera_center"):
+            return None
+        detail = self.refine_detail(data, position, rotation)
+        if detail is not None:
+            position, rotation, detail_count = detail
+            data["diagnostics"]["detail_heading_frames"] = detail_count
+        position, rotation, face_count = refine_face(data, position, rotation, self.faces)
+        if detail is None and not face_count:
+            return None
+        data["diagnostics"]["face_heading_frames"] = face_count
+        k = data["intrinsics"]
+        dimensions = np.array([k["width"], k["height"]])
+        focal, principal = np.array([k["fx"], k["fy"]]), np.array([k["cx"], k["cy"]])
+        sensor = -np.einsum("ni,nij->nj", position, rotation)
+        depth = np.maximum(.25, -sensor[:, 2])
+        pixels = (sensor[:, :2]*[1., -1.]/depth[:, None]*focal+principal)/dimensions
+        previous = None
+        for frame, xyz, basis, uv, z in zip(data["frames"], position, rotation, pixels, depth, strict=True):
+            q = quaternion(basis)
+            if previous is not None and q @ previous < 0:
+                q = -q
+            frame.update(position=xyz.tolist(), quaternion=q.tolist())
+            frame["subject"].update(anchor=uv.tolist(), depth_m=float(z))
+            previous = q
+        angular_step = (np.einsum("nij,nij->n", rotation[1:], rotation[:-1])-1)*.5
+        step_degrees = np.degrees(np.arccos(np.clip(angular_step,-1.,1.)))
+        data["diagnostics"]["rotation_high_frequency_deg2"] = (
+            float(np.mean(np.diff(step_degrees)**2)) if len(position)>2 else None
+        )
+        return position, rotation, sensor
+
+    def refine_detail(self, data, position, rotation):
         frames = data["frames"]
-        if len(self.samples) < 5 or data["diagnostics"].get("stationary_camera_center"):
+        if len(self.samples) < 5:
             return None
         pitch_variation = np.std(rotation[:, 2, 2])
         targets = np.asarray([f["subject"]["aim_target"] for f in frames])
@@ -113,21 +142,4 @@ class DetailHeading:
         metric_radius = 4*np.exp(np.clip(metric[:, 0], -1.5, 1.0))*data["subject_height_m"]/REFERENCE_HEIGHT
         ratio = metric_radius/np.maximum(.25, np.linalg.norm(position, axis=1))
         position *= 1+.70*(metric_weight*np.clip(ratio-1, -.18, .18))[:, None]
-        sensor = -np.einsum("ni,nij->nj", position, rotation)
-        depth = np.maximum(.25, -sensor[:, 2])
-        pixels = (sensor[:, :2]*[1., -1.]/depth[:, None]*focal+principal)/dimensions
-        previous = None
-        for frame, xyz, basis, uv, z in zip(frames, position, rotation, pixels, depth, strict=True):
-            q = quaternion(basis)
-            if previous is not None and q @ previous < 0:
-                q = -q
-            frame.update(position=xyz.tolist(), quaternion=q.tolist())
-            frame["subject"].update(anchor=uv.tolist(), depth_m=float(z))
-            previous = q
-        data["diagnostics"]["detail_heading_frames"] = int(np.count_nonzero(abs(adjustment)>.01))
-        angular_step = (np.einsum("nij,nij->n", rotation[1:], rotation[:-1])-1)*.5
-        step_degrees = np.degrees(np.arccos(np.clip(angular_step,-1.,1.)))
-        data["diagnostics"]["rotation_high_frequency_deg2"] = (
-            float(np.mean(np.diff(step_degrees)**2)) if len(frames)>2 else None
-        )
-        return position, rotation, sensor
+        return position, rotation, int(np.count_nonzero(abs(adjustment)>.01))
