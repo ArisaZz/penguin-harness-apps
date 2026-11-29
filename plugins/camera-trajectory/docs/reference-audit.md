@@ -104,3 +104,5 @@ TUM RGB-D 的 Freiburg3 两段各取 240 张 RGB 帧。用独立动捕作世界�
 ## 脚下地面参考系的开发验证
 
 借鉴 TRAM 从静态背景估计机位和 SLAHMR 的足部接触约束。原型从首个可信站立区间固定双脚中点、地面法向和水平坐标轴，在人物起步后继续用同一原点。开发集 15 段中有 7 段地面可以注册。给定砖宽、用骨盆高度估尺度、用髋宽估尺度的地面机位原坐标 RMSE 分别为 3.67、8.93、5.25 cm，旋转 MAE 为 0.29°。接触判断在起步后仍可能误报。上述数字是有地面证据的工程试验，正式产品指标见 v14 表。 [TRAM](https://www.ecva.net/papers/eccv_2024/papers_ECCV/papers/01796.pdf) · [SLAHMR](https://openaccess.thecvf.com/content/CVPR2023/papers/Ye_Decoupling_Human_and_Camera_Motion_From_Videos_in_the_Wild_CVPR_2023_paper.pdf)
+
+用同一原型直接处理无标签素材，标定 PNG 的站立起步片输出了 90 帧。`02_rocky_dock` 和 `04_lalaland_pier` 都缺少可注册地面并返回不可用。此原型仍在开发验证阶段。
