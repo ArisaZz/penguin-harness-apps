@@ -47,3 +47,28 @@ def suitable_proxy_view(image):
     codes=(level[:,:,0]*2704+level[:,:,1]*52+level[:,:,2]).ravel()
     flat=np.bincount(codes).max()/len(codes)
     return flat>=.78 or (flat>=.46 and checker_support(image)>=9)
+
+
+def flat_render_support(image):
+    """Check for internally flat regions on both sides of the subject."""
+    view = cv2.resize(image,(192,108),interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(view,cv2.COLOR_BGR2GRAY)
+    active = (gray>12)&(gray<245)
+    kernel = np.ones((3,3),np.uint8)
+    span = cv2.dilate(view,kernel)-cv2.erode(view,kernel)
+    flat = (span.max(axis=2)<=2)&active
+    return (flat.sum()>=.48*max(1,active.sum()) and flat[:,:62].mean()>=.39
+            and flat[:,130:].mean()>=.39 and flat[:46].mean()>=.42)
+
+
+def verified_proxy_views(images, k):
+    """Require both render-like texture and a supported proxy pose."""
+    candidates = [image for image in images if flat_render_support(image)]
+    if len(candidates)<2:
+        return False
+    from occlusion import presence_score
+    from pose_crop import pose_patch
+    from subject_pose import load_network
+
+    net = load_network("proxy-presence.onnx")
+    return sum(presence_score(net,pose_patch(image,k))>.80 for image in candidates)>=2

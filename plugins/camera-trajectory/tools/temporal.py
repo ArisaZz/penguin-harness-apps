@@ -27,6 +27,37 @@ def adaptive_smooth(values, fps, velocity_scale, quiet=.17, active=.045):
     return slow+(fast-slow)*weight
 
 
+def constrain_movie_depth(frames, evidence):
+    """Tie a shot's relative body scale changes to sparse metric measurements."""
+    samples = [item if item is not None else (np.log(frame["subject"]["depth_m"]),.009,0.,.1)
+               for frame,item in zip(frames,evidence)]
+    observed, weight, step, edge = np.asarray(samples).T
+    if np.count_nonzero(weight>.2)<3:
+        return False
+    depth = observed.copy()
+    coupling = np.r_[0.,edge[1:],0.]
+    upper = -edge[1:]
+    difference = edge[1:]*step[1:]
+    for _ in range(4):
+        # Robust absolute measurements and relative log-scale constraints form
+        # a tridiagonal system, solved in linear time in the shot length.
+        unary = weight/np.maximum(1.,np.abs(depth-observed)/.19)
+        diagonal = unary+coupling[:-1]+coupling[1:]
+        rhs = unary*observed
+        rhs[:-1] -= difference
+        rhs[1:] += difference
+        for i in range(1,len(depth)):
+            multiplier = upper[i-1]/diagonal[i-1]
+            diagonal[i] -= multiplier*upper[i-1]
+            rhs[i] -= multiplier*rhs[i-1]
+        depth[-1] = rhs[-1]/diagonal[-1]
+        for i in range(len(depth)-2,-1,-1):
+            depth[i] = (rhs[i]-upper[i]*depth[i+1])/diagonal[i]
+    for frame,value in zip(frames,np.exp(depth)):
+        frame["subject"]["depth_m"] = float(value)
+    return True
+
+
 def stabilize(frames, k, size, fps, use_heading=False, movie=False):
     t = np.arange(len(frames))
     ray = np.array([f["subject"]["anchor"] for f in frames])

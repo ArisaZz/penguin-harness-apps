@@ -93,6 +93,7 @@ class MovieSubject:
         self.inferred_confidence = 0.
         self.upper_scale = None
         self.extension = None
+        self.depth_sample = None
 
     def estimate_pose(self, image, k, height, index):
         evidence = self.model.landmarks(image, self.roi)
@@ -133,7 +134,11 @@ class MovieSubject:
 
     def update(self, image, gray, k, height, index, previous, current, background=None):
         predicted = propagate(previous, current, self.box, self.anchor, gray.shape)
+        step, support = 0., 0.
         if predicted is not None:
+            step = float(np.clip(np.log(predicted[1][2]/self.anchor[2]), -.07, .07))
+            extent = np.ptp(previous,axis=0)/np.maximum(1.,predicted[0][2:])
+            support = min(1.,float(np.linalg.norm(extent)))
             self.box, self.anchor, delta, factor = predicted
             if self.roi is not None:
                 center, radius, upper = self.roi
@@ -202,4 +207,15 @@ class MovieSubject:
             method = "carry"
         if self.anchor is not None:
             self.anchor[2] = np.clip(self.anchor[2], .55, 120.)
+            # Detector or pose observations set scale. Motion blobs and carried
+            # values can fill a gap but must not dominate the metric fit.
+            if method in ("pose","upper-body"):
+                confidence = .85 if self.model.last_index == index else .48
+            else:
+                confidence = {"detector":.28, "motion":.045, "flow":.035, "weak-flow":.015}.get(method,.006)
+            coupling = (.26+2.4*support*min(1.,self.inferred_confidence/.48)
+                        if predicted is not None else .16)
+            self.depth_sample = (float(np.log(self.anchor[2])),confidence,step,coupling)
+        else:
+            self.depth_sample = None
         return self.box, self.anchor, lateral, method

@@ -31,7 +31,7 @@ Drag to orbit, use the wheel to zoom, and right- or middle-drag to pan. Double-c
 | Clip and zero-based frame | World travel and units | World view |
 |---|---:|---|
 | `02_rocky_dock` · 100 | 26.29 relative units, metric scale unresolved | [Relative-scale view](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-model-rocky.png) |
-| `04_lalaland_pier` · 153 | Camera 2.15 m, subject 12.68 m | [Metric view](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-model-pier.png) |
+| `04_lalaland_pier` · 153 | Camera 2.18 m, subject 8.28 m | [Earlier screenshot](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-model-pier.png) |
 
 Three films have metric paths. Seven have relative-scale paths, including six with gaps. See the evidence table for estimated travel and pose coverage. [Film results](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-track-results.md)
 
@@ -63,20 +63,20 @@ docker run --rm --network none -v /path/job:/job camera-trajectory-cpu \
 
 ## Measurements
 
-The frozen versions ran on the same 20 new holdout-v7 clips and 2,500 frames, covering seven fixed focal lengths from 24 to 85 mm. Timing used one logical CPU core and single-threaded OpenCV. Calibrated image and automatic video errors matched the prior implementation clip for clip.
+The frozen versions ran once on the same 20 new holdout-v8 clips and 2,500 frames, spanning seven fixed focal lengths from 24 to 85 mm. Timing used one logical CPU core and single-threaded OpenCV.
 
-| Entry point | ATE cm | RotErr ° | RPE | CPU ms/frame |
+| Entry point | ATE cm before → after | RotErr ° before → after | RPE before → after | CPU ms/frame before → after |
 |---|---:|---:|---:|---:|
-| Calibrated PNG + intrinsics | 34.81 | 6.75 | 4.99 | 8.42 |
-| Default automatic video | 96.67 | 16.91 | 11.65 | 9.45 |
-| Video with correct equivalent focal length | 92.45 | 16.12 | 12.43 | 7.50 |
+| Calibrated PNG + intrinsics | 33.63 → 33.63 | 6.68 → 6.68 | 4.40 → 4.40 | 8.50 → 8.63 |
+| Default automatic video | 68.37 → 65.01 | 11.47 → 11.32 | 5.95 → 5.87 | 9.90 → 10.53 |
+| Video with correct equivalent focal length | 43.08 → 38.84 | 10.31 → 9.97 | 5.25 → 4.76 | 8.00 → 8.57 |
 
-All three paths met the 20 ms budget. ATE and calibrated rotation error missed the previous precision targets. [Paired results and subsets](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v7-results.md)
+Default video ATE improved by 3.36 cm, mostly on one 85 mm close-up that switched to the proxy tracker. Video with correct focal length met the 40 cm ATE threshold on v8. The default and calibrated PNG paths missed the prior precision targets. All paths met 20 ms. [Paired results and subsets](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v8-results.md)
 
 ## Limitations
 
-- Automatic video fell back to 35 mm on 13/20 clips. Supplying the correct focal length improved video ATE by 4.22 cm and increased RPE by 0.78 on the paired data. The two 85 mm close-ups regressed from 107.39 to 188.59 cm on average. Check depth and direction when the body is cropped.
-- With simultaneous camera and target motion, mean unaligned position RMSE was 88.95 cm with calibrated frames and 297.54 cm with default video. All paths produced 0/62 false-visible frames in fully occluded intervals. Long gaps still lack direct evidence for subject scale.
-- Default trajectories on the ten film clips matched the previous release frame for frame. The precision impact of supplied focal length was measured on synthetic footage. V6 and v7 used different scene seeds.
+- Automatic video fell back to 35 mm on 11/20 clips. The two fast 70 mm dollies averaged 124.13 cm with automatic calibration and 20.68 cm with supplied focal length. Two 45 mm strong-perspective clips still had 42–43° rotation error with correct focal length.
+- With simultaneous target and camera motion, mean unaligned position RMSE was 114.90 cm with calibrated frames and 121.54 cm with video. All paths had 0/160 false-visible frames during complete occlusion. Long gaps lack direct subject observations.
+- The ten reference films kept the same world-motion classification and coverage, with less frame-to-frame depth variation. Five also showed better crop consistency. Absolute accuracy was measured on synthetic footage with ground truth.
 
 [Historical source and Blender proxy comparisons](docs/film-preview.jpg)

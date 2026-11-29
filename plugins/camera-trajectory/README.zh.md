@@ -35,7 +35,7 @@
 | 片段／对照帧（从 0 编号） | 世界系路程及单位 | 世界系截图 |
 |---|---:|---|
 | `02_rocky_dock` · 100 | 机位累计 26.29 相对单位，米制未知 | [相对尺度](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-model-rocky.png) |
-| `04_lalaland_pier` · 153 | 机位累计 2.15 m，人物 12.68 m | [米制世界系](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-model-pier.png) |
+| `04_lalaland_pier` · 153 | 机位累计 2.18 m，人物 8.28 m | [历史截图](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-model-pier.png) |
 
 十段真片现有三段米制、七段相对尺度，其中六段相对轨迹有缺测。工作台为缺测帧断开路径。总路程和覆盖率见复核表。[逐片结果](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-track-results.md)
 
@@ -69,20 +69,20 @@ docker run --rm --network none -v /path/job:/job camera-trajectory-cpu \
 
 ## 指标
 
-冻结后在新 holdout-v7 配对验收 20 段、2,500 帧。20 段覆盖 24–85 mm 七档定焦，CPU 绑单逻辑核，OpenCV 单线程。正式入口和默认视频的误差与同批旧版逐段一致。
+两个冻结版本在同批新 holdout-v8 上各验收一次。20 段、2,500 帧，覆盖 24–85 mm 七档定焦。计时用单逻辑核和 OpenCV 单线程。
 
-| 入口 | ATE cm | RotErr ° | RPE | CPU ms/帧 |
+| 入口 | ATE cm 原→新 | RotErr ° 原→新 | RPE 原→新 | CPU ms/帧 原→新 |
 |---|---:|---:|---:|---:|
-| 正式 · PNG + 内参 | 34.81 | 6.75 | 4.99 | 8.42 |
-| 默认 · 自动视频 | 96.67 | 16.91 | 11.65 | 9.45 |
-| 视频 · 提供正确等效焦距 | 92.45 | 16.12 | 12.43 | 7.50 |
+| 正式 · PNG + 内参 | 33.63→33.63 | 6.68→6.68 | 4.40→4.40 | 8.50→8.63 |
+| 默认 · 自动视频 | 68.37→65.01 | 11.47→11.32 | 5.95→5.87 | 9.90→10.53 |
+| 视频 · 提供正确等效焦距 | 43.08→38.84 | 10.31→9.97 | 5.25→4.76 | 8.00→8.57 |
 
-三个入口均满足 20 ms，ATE 和正式入口的旋转误差仍未达到此前的精度目标。[验证及子集](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v7-results.md)
+默认视频 ATE 改善 3.36 cm，主要来自一个重新识别的 85 mm 特写。提供准确焦距的受控入口在 v8 上达到 ATE 40 cm。默认与正式入口仍未达此前精度目标。三个入口都在 20 ms 内。[配对结果与重点子集](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v8-results.md)
 
 ## 局限
 
-- v7 自动视频有 13/20 段回退 35 mm。已知等效焦距在同批视频的平均 ATE 改善 4.22 cm，RPE 增加 0.78。两个 85 mm 特写的平均 ATE 从 107.39 升到 188.59 cm。主体裁切时仍需核对深度和朝向。
-- 正式入口的两段同动平均未对齐位置 RMSE 为 88.95 cm，默认视频为 297.54 cm。三个入口完全遮挡均为 0/62 帧误报。持续无主体观测时尺度仍缺少直接约束。
-- 十段真片的默认轨迹逐帧一致，已知焦距的精度收益目前以合成片为证据。v6 与 v7 使用不同种子，跨折差值不代表前后改进。
+- 默认有 11/20 段回退 35 mm。70 mm 快推轨两段默认 ATE 124.13 cm，给正确焦距为 20.68 cm。两个 45 mm 强透视即使焦距正确仍约有 42–43° 旋转误差。
+- 两段同动的平均未对齐位置 RMSE 为正式 114.90 cm、视频 121.54 cm。三个入口的完全遮挡误报均为 0/160 帧，持续遮挡缺少直接主体观测。
+- 十段真片的世界运动分类与覆盖率相同，主体深度波动下降。五段真片的裁剪前后深度差下降。真片缺少位姿真值，绝对精度以合成留出结果为证据。
 
 [十段真片逐项复核](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/movie-lens-results.md) · [原片与 Blender 代理的历史对照](docs/film-preview.jpg)

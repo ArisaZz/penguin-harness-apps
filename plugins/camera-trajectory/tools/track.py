@@ -14,7 +14,7 @@ for variable in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
 import cv2
 import numpy as np
 
-from floor_signature import suitable_proxy_view
+from floor_signature import suitable_proxy_view, verified_proxy_views
 from foreground import background_mask, foreground_box
 from ground import ground_step, vanishing_axes
 from movie_intrinsics import calibrate_video
@@ -23,7 +23,7 @@ from precision_pose import VARIANTS as PRECISION_VARIANTS, VIEW_VARIANTS, precis
 from pose_crop import REFERENCE_HEIGHT
 from silhouette import silhouette_anchor
 from subject_pose import SubjectPose
-from temporal import stabilize
+from temporal import constrain_movie_depth, stabilize
 from world_track import WorldTrack
 import progress
 
@@ -189,6 +189,10 @@ def movie_input(images, intrinsics, subject_height, world):
     opening=list(islice(source,7))
     started=process_time_ns(),perf_counter_ns()
     use_proxy=sum(suitable_proxy_view(f) for f in opening[::3])>=2
+    verified_proxy=False
+    if not use_proxy and len(opening)>=4:
+        verified_proxy=verified_proxy_views(opening[::3],matrix(intrinsics))
+        use_proxy=verified_proxy
     cpu,wall=(process_time_ns()-started[0])/1e6,(perf_counter_ns()-started[1])/1e6
     k = dict(intrinsics)
     lens = k.pop("_lens",None)
@@ -196,7 +200,7 @@ def movie_input(images, intrinsics, subject_height, world):
                   "views-review" if use_proxy else "movie-generic",subject_height,world)
     d=result["diagnostics"]
     d.update(variant="movie",movie_backend="proxy-geometry" if use_proxy else "general-video",
-             movie_probe_cpu_ms=cpu)
+             movie_probe_cpu_ms=cpu,rendered_subject_verified=verified_proxy)
     if lens:
         details,calibration_cpu,calibration_wall = lens
         d["lens"] = details
@@ -248,6 +252,7 @@ def _track(images, intrinsics, variant, subject_height, world):
     previous_gray = None
     orientation = LEVEL @ rotate([-.095 if use_ground else .095,0,0])
     frames, times, wall, reprojection = [], [], [], []
+    depth_evidence = []
     previous_box = None
     shot = 0
     body_points = np.empty((0,2),np.float32)
@@ -285,6 +290,7 @@ def _track(images, intrinsics, variant, subject_height, world):
             box,movie_anchor,movie_axis,movie_method = movie.update(
                 image,gray,k,subject_height,index,body_before,body_after,
                 (previous_gray,points[ids],flow) if previous_gray is not None else None)
+            depth_evidence.append(movie.depth_sample)
         else:
             box = foreground_box(image,use_silhouette,previous_box)
         observed = box is not None and movie_method not in ("carry","weak-flow")
@@ -367,10 +373,13 @@ def _track(images, intrinsics, variant, subject_height, world):
     if len(frames)<2:
         raise ValueError("Video or image sequence needs at least two frames")
     progress.tracking_finished()
+    depth_constraint_shots = 0
     if use_smoothing:
         start,elapsed = process_time_ns(),perf_counter_ns()
         breaks = [0] + [i for i in range(1,len(frames)) if frames[i]["shot"]!=frames[i-1]["shot"]] + [len(frames)]
         for lo,hi in zip(breaks,breaks[1:]):
+            if use_movie:
+                depth_constraint_shots += constrain_movie_depth(frames[lo:hi],depth_evidence[lo:hi])
             stabilize(frames[lo:hi],k,np.array(target),fps,use_pose,use_movie)
         times[-1] += (process_time_ns()-start)/1e6
         wall[-1] += (perf_counter_ns()-elapsed)/1e6
@@ -388,6 +397,7 @@ def _track(images, intrinsics, variant, subject_height, world):
                            "background_residual_px":float(np.median(reprojection)) if reprojection else None,
                            "background_coverage":len(reprojection)/len(frames),
                            "shots":shot+1,
+                           **({"depth_constraint_shots":depth_constraint_shots} if use_movie else {}),
                            "rotation_high_frequency_deg2":float(np.mean(hf**2)) if len(hf) else None,
                            "pose_coverage":sum(f["subject"]["method"]=="pose" for f in frames)/len(frames),
                            "subject_coverage":np.mean([x["subject"]["observed"] for x in frames]).item()}}
