@@ -29,8 +29,8 @@ The linked source revisions retain contributor history, including Yaowei Zheng (
 
 The [original PenguinHarness sources](https://github.com/Prism-Shadow/penguin-harness/tree/e56648fb99d9ab622981e3cab04272fed4c1cb5c/plugins) retain the contributor history. The packages keep their original names, Apache-2.0 licenses, and workbench and Skill identifiers.
 
-- A2UI, External Plugin Porting, and Firecrawl supply Skills for the default Agent.
-- Humanizer and Claude Code supply optional writing and coding Skills. Continual Learning supplies a stop hook.
+- A2UI and External Plugin Porting supply Skills for the default Agent.
+- Humanizer, Claude Code and Firecrawl supply optional writing, coding and web search Skills. Continual Learning supplies a stop hook.
 - Action Minutes, Daily Draw, Fridge Keeper, Party Charades, Reading Desk, and Tabletop Desk supply optional workbenches. Reading Desk also includes its library Skill.
 
 ## Packaging

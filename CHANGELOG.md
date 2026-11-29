@@ -2,6 +2,12 @@
 
 Release tags group the plugin versions listed in each section. A GitHub prerelease uses `vYYYY.MM.DD-rc.N`, a stable release `vYYYY.MM.DD`. Both attach the installable tarballs and their SHA-512 catalog.
 
+## [2026.11.28]
+
+### @penguinharness/use-firecrawl 0.2.20
+
+Firecrawl Search is no longer installed on new default Agents. Install it on the Agents that should search the web with Firecrawl. An Agent that already has it keeps it. The Skill itself is unchanged.
+
 ## [2026.11.26]
 
 ### @penguinharness/continual-learning 0.2.20

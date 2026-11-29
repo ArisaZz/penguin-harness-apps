@@ -1,5 +1,5 @@
 {
- "hash": "bff67b3caa1b0842e7e72d2f48ca8471f75a0b55708253fd7c274cb14aecf056",
+ "hash": "9ce181784209aba9f1280750f075741c95930d8ca923b5a65c516d6c1e4236ba",
  "ifaces": {
   "@penguinharness/use-firecrawl#UseFirecrawlPlugin": {
    "name": "UseFirecrawlPlugin",
@@ -26,6 +26,7 @@
       "shortDescriptionZh": "用 Firecrawl 做网络搜索与页面抓取。",
       "category": "office-productivity",
       "icon": "icon.svg",
+      "preinstall": false,
       "quickStart": {
        "prompt": "Search the web for the latest PenguinHarness release and summarize its three most important changes, with links to the sources.",
        "promptZh": "在网上搜索 PenguinHarness 的最新版本，概括其中最重要的三项改动，并附上来源链接。",

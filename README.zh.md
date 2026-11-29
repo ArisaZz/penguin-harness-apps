@@ -29,8 +29,8 @@
 
 [PenguinHarness 原始源码](https://github.com/Prism-Shadow/penguin-harness/tree/e56648fb99d9ab622981e3cab04272fed4c1cb5c/plugins)保留贡献记录，各包沿用原名、Apache-2.0 许可、工作台与技能标识。
 
-- A2UI 交互式回答、外部插件移植与 Firecrawl 搜索为默认 Agent 提供技能。
-- Humanizer 与 Claude Code 提供随选写作与编码技能，持续学习提供停止钩子。
+- A2UI 交互式回答与外部插件移植为默认 Agent 提供技能。
+- Humanizer、Claude Code 与 Firecrawl 搜索提供随选写作、编码与网页搜索技能，持续学习提供停止钩子。
 - 会议行动项、每日抽签、冰箱管家、聚会猜词、阅读书桌与桌游台提供随选工作台，阅读书桌另附书库技能。
 
 ## 打包
