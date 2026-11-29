@@ -31,3 +31,5 @@ v11 标定人体权重使用 `eval/train_pose_v11.py --width 96`，以 v10 发�
 `calibrated-face-heading.onnx` 在已冻结的头鼻热图上增加头部方向、深度和可见性输出。先运行 `eval/train_face_heading.py --epochs 42`，再运行 `eval/train_face_direction.py --epochs 36`。共享模型仅用于标定图像入口，按 Apache-2.0 随包分发。SHA-256 为 `4dc816655ba0814fcac29ae422dda1124dea9769eec9f1c7e2a45b39049001e1`。
 
 `calibrated-body-parts.onnx` 使用原图中的头、骨盆、双脚三个局部裁剪，监督机位坐标下的朝向、骨盆射线和深度。先运行 `eval/detail_pose_trial.py collect --include-feet`，再用 `eval/train_body_parts.py --epochs 40` 训练。仅标定图像入口使用，按 Apache-2.0 随包分发。SHA-256 为 `e36f06cb4012d3e9a1b06d3614b2941ab097b2b972c395e86dac8fc8e85b13fc`。
+
+`calibrated-temporal-heading.onnx` 用标定开发片中头部和人体局部观测的短时序列估计航向修正，以 Blender 依赖图读取的骨盆系旋转监督。由 `eval/v19_heading_experiment.py --export` 导出，仅标定图像入口使用，按 Apache-2.0 随包分发。SHA-256 为 `528c74d2a4b52fd7c9527ea753eb00cc37d88221f9c4ebff850323cc1208cf55`。

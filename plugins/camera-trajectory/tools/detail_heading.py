@@ -8,6 +8,7 @@ from face_heading import HEAD_CROP_EXTENT_M, observe_face, refine_face
 from pose_crop import JOINTS, REFERENCE_HEIGHT
 from subject_pose import load_network, sigmoid
 from temporal import gaussian, local_average
+from temporal_heading import refine_sequence_heading
 
 DETAIL_SIZE = 48
 
@@ -89,6 +90,7 @@ class DetailHeading:
         self.metric_model = None
         self.face_model = None
         self.parts_model = None
+        self.sequence_model = None
         self.samples = []
         self.faces = []
         self.parts = []
@@ -129,10 +131,14 @@ class DetailHeading:
             data["diagnostics"]["detail_heading_frames"] = detail_count
         position, rotation, face_count = refine_face(data, position, rotation, self.faces)
         position, rotation, parts_count = refine_body_parts(data, position, rotation, self.parts)
-        if detail is None and not face_count and not parts_count:
+        position, rotation, sequence_count, self.sequence_model = refine_sequence_heading(
+            data, position, rotation, self.faces, self.parts, self.sequence_model)
+        if detail is None and not face_count and not parts_count and not sequence_count:
             return None
         data["diagnostics"]["face_heading_frames"] = face_count
         data["diagnostics"]["body_parts_frames"] = parts_count
+        if sequence_count:
+            data["diagnostics"]["temporal_heading_frames"] = sequence_count
         k = data["intrinsics"]
         dimensions = np.array([k["width"], k["height"]])
         focal, principal = np.array([k["fx"], k["fy"]]), np.array([k["cx"], k["cy"]])
