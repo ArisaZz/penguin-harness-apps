@@ -13,3 +13,5 @@
 
 当前标定权重的独立平移头由 `eval/train_translation_head.py` 在冻结原地标与旋转权重的前提下拟合。
 `proxy-presence.onnx` 使用灰度人体裁剪和 Blender 实际遮挡标注，由 `eval/train_occlusion.py` 拟合，随插件按 Apache-2.0 分发。
+
+v10 的默认权重以 v9 发布权重为初始值，用独立种子及多焦距 Blender 训练场景重训，并用新的隔离开发折选择。原有网络结构保持相同，模型通过 `eval/train_pose_v10.py --metric 1.5` 复现。SHA-256 为 `65a60e70ec34f6ece9905d536cf9f29ccb3a7149350985804adca96a3e730289`。

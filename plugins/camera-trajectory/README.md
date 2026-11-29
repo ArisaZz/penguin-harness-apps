@@ -63,20 +63,19 @@ docker run --rm --network none -v /path/job:/job camera-trajectory-cpu \
 
 ## Measurements
 
-The tracker was frozen before evaluating holdout-v9 once. The set contains 20 synthetic clips, 2,500 frames, and seven fixed focal lengths from 24 to 85 mm. All three paths used the calibrated synthetic subject height of 1.65 m, one logical CPU core, and single-threaded OpenCV. Unaligned position RMSE compares the original pelvis coordinates directly. ATE first applies a single rigid alignment.
+We compared the frozen previous and new trackers on the same 20 new holdout-v10 clips, covering 2,500 frames and seven fixed focal lengths from 24 to 85 mm. All paths used a calibrated synthetic subject height of 1.65 m, one logical CPU core, and single-threaded OpenCV. Unaligned position RMSE compares the original pelvis coordinates. ATE applies a single rigid alignment.
 
 | Entry point | Aligned ATE cm | Unaligned position RMSE cm | RotErr ° | RPE | CPU ms/frame |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Calibrated PNG + intrinsics | 47.12 | 74.19 | 11.26 | 6.34 | 8.52 |
-| Default automatic video | 73.98 | 134.14 | 12.91 | 7.78 | 10.34 |
-| Video with correct equivalent focal length | 52.57 | 83.98 | 11.14 | 6.64 | 8.49 |
+| Calibrated PNG + intrinsics | 33.56 → 23.14 | 45.66 → 33.77 | 6.56 → 4.91 | 4.97 → 3.74 | 8.62 → 8.55 |
+| Default automatic video | 60.70 → 55.71 | 96.40 → 94.15 | 7.86 → 8.22 | 6.57 → 6.42 | 10.48 → 10.50 |
+| Video with correct equivalent focal length | 29.60 → 22.52 | 44.22 → 32.97 | 6.30 → 4.82 | 4.60 → 3.65 | 8.61 → 8.64 |
 
-All three paths stayed under 20 ms. The calibrated PNG and default video paths missed their precision targets. Holdout-v9 uses a revised reference and evaluation contract, new samples, and the same tracker as v8. [Reference audit](docs/reference-audit.md) · [Historical v8 comparison](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/holdout-v8-results.md)
+The calibrated path missed the 15 cm and 3° targets. Default video missed the 40 cm target. All paths averaged under 20 ms per frame. Default video ATE fell by 4.99 cm and mean rotation error rose by 0.36°. The update retrains the procedural human proxy model and confirms the proxy in later frames when the opening provides supporting scene evidence. [Reference audit and previous results](docs/reference-audit.md)
 
 ## Limitations
 
-- Automatic video fell back to 35 mm on 11 of 20 clips. Supplying the correct focal length gave 52.57 cm ATE. The calibrated PNG path had unaligned position RMSE of 455.47 cm on fast orbit `009` and 289.95 cm on simultaneous motion `018`.
-- All three paths marked 0 of 79 fully occluded frames as visible. Long occlusions leave gaps in direct subject observations and still produce large pose errors.
-- On two real TUM RGB-D clips with independent camera motion capture, world output had relative scale only. On `walking_xyz`, the final displacement direction was off by 120.37°. The ten reference films support qualitative checks. Absolute real-world camera accuracy remains unverified. [Motion-capture comparison](docs/reference-audit.md) · [Qualitative film checks](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-track-results.md)
+- Automatic video fell back to 35 mm on 13 of 20 clips. Supplying the correct equivalent focal length gave 22.52 cm ATE. With simultaneous camera and subject motion, mean unaligned position RMSE was 64.60 cm for calibrated images and 64.00 cm for default video.
+- The improvement applies to the procedural proxy path. All ten reference films stayed on the same general video path with identical outputs. Two real TUM RGB-D clips with independent camera motion capture still yielded relative scale only. On `walking_xyz`, the world-camera endpoint direction remains off by 120.37°. [Independent camera reference](docs/reference-audit.md) · [Qualitative film review](https://github.com/Prism-Shadow/penguin-harness-apps/blob/feat/camera-trajectory/plugins/camera-trajectory/docs/world-track-results.md)
 
 [Historical source and Blender proxy comparisons](docs/film-preview.jpg)

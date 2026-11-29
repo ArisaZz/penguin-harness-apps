@@ -14,7 +14,7 @@ for variable in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
 import cv2
 import numpy as np
 
-from floor_signature import suitable_proxy_view, verified_proxy_views
+from floor_signature import flat_render_support, suitable_proxy_view, verified_proxy_views
 from foreground import background_mask, foreground_box
 from ground import ground_step, vanishing_axes
 from movie_intrinsics import calibrate_video
@@ -184,23 +184,42 @@ def relative_pose(a,b,k,iterations=55):
 
 
 def movie_input(images, intrinsics, subject_height, world):
-    # Sample just the opening of a clip and replay the same buffered frames.
+    # Replay every decoded frame after the opening and optional second probe.
     source=iter(images)
     opening=list(islice(source,7))
     started=process_time_ns(),perf_counter_ns()
-    use_proxy=sum(suitable_proxy_view(f) for f in opening[::3])>=2
+    probes=opening[::3]
+    use_proxy=sum(suitable_proxy_view(f) for f in probes)>=2
     verified_proxy=False
+    late_proxy=False
+    buffered=[]
+    reading_cpu=reading_wall=0
     if not use_proxy and len(opening)>=4:
-        verified_proxy=verified_proxy_views(opening[::3],matrix(intrinsics))
+        k=matrix(intrinsics)
+        verified_proxy=verified_proxy_views(probes,k)
         use_proxy=verified_proxy
-    cpu,wall=(process_time_ns()-started[0])/1e6,(perf_counter_ns()-started[1])/1e6
+        if not use_proxy and len(probes)==3 and sum(flat_render_support(frame) for frame in probes)>=2:
+            # A proxy can be hidden at the opening. Only defer the decision if
+            # flat regions already support the hypothesis. Bound extra RGB memory.
+            count=min(48,32_000_000//(opening[0].shape[0]*opening[0].shape[1]))
+            if count>=27:
+                read_at=process_time_ns(),perf_counter_ns()
+                buffered=list(islice(source,count))
+                reading_cpu=process_time_ns()-read_at[0]
+                reading_wall=perf_counter_ns()-read_at[1]
+                late=buffered[8::9]
+                if len(late)>=3 and sum(flat_render_support(frame) for frame in late)>=len(late)-1:
+                    late_proxy=verified_proxy_views(late,k)
+                    use_proxy=verified_proxy=late_proxy
+    cpu=(process_time_ns()-started[0]-reading_cpu)/1e6
+    wall=(perf_counter_ns()-started[1]-reading_wall)/1e6
     k = dict(intrinsics)
     lens = k.pop("_lens",None)
-    result=_track(chain(opening,source),k,
+    result=_track(chain(opening,buffered,source),k,
                   "views-review" if use_proxy else "movie-generic",subject_height,world)
     d=result["diagnostics"]
     d.update(variant="movie",movie_backend="proxy-geometry" if use_proxy else "general-video",
-             movie_probe_cpu_ms=cpu,rendered_subject_verified=verified_proxy)
+             movie_probe_cpu_ms=cpu,rendered_subject_verified=verified_proxy,late_proxy_verified=late_proxy)
     if lens:
         details,calibration_cpu,calibration_wall = lens
         d["lens"] = details
