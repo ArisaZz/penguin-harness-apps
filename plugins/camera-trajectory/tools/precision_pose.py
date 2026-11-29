@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 
 from calibrated_constraints import measure_floor, refine_floor
+from calibrated_joints import observe_joints, refine_joints
 from camera_refinement import heading, orbit_heading, plane_observations, rapid_orbit, refine_camera_translation
 from floor_pose import floor_normal, ground_motion
 from foreground import torso_evidence
@@ -320,14 +321,19 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
     # The stored pitch coordinate is measured from the training reference.
     aim=.46*height/REFERENCE_HEIGHT
     review=variant=="views-review"
+    calibrated=review and not intrinsics.get("estimated",False)
+    tc,tw=process_time_ns(),perf_counter_ns()
     k=make_k(intrinsics)
     model_file=("pelvis-landmarks-review.onnx" if review else
                 "pelvis-landmarks-views.onnx" if variant in VIEW_VARIANTS else "pelvis-landmarks.onnx")
     pose=load_network(model_file)
+    supplemental=load_network("pelvis-landmarks-calibrated.onnx") if calibrated else None
     presence=load_network("proxy-presence.onnx") if review else None
     samples,floor,ratios,visibility,body,keypoint_disagreement=[],[],[],[],[],[]
-    lattice=[]
-    total_cpu=total_wall=0
+    lattice, joint_samples=[],[]
+    joint_model=None
+    total_cpu=process_time_ns()-tc if calibrated else 0
+    total_wall=perf_counter_ns()-tw if calibrated else 0
     fused=variant in ("fusion","fusion-strong","views-fusion","views-grid")
     strong=variant in ("fusion-strong","views-fusion","views-grid")
     adjust_vertical=variant in ("views-vertical","views-metric","views-confidence")
@@ -343,8 +349,15 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
     point_count=len(JOINTS)*2
     extra_start=point_count+4
 
+    def predict(pixels):
+        blob=pixels/255-.5
+        prediction=forward(pose,blob)[0]
+        if supplemental is not None:
+            prediction=.5*(prediction+forward(supplemental,blob)[0])
+        return prediction.ravel()
+
     def observe():
-        nonlocal total_cpu,total_wall,prev_floor,last,previous_patch
+        nonlocal total_cpu,total_wall,prev_floor,last,previous_patch,joint_model
         for i,image in enumerate(images):
             tc,tw=process_time_ns(),perf_counter_ns()
             if i%stride==0 or review:
@@ -353,9 +366,9 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
                 body.append(presence_score(presence,pixels))
             if i%stride==0:
                 patch=np.ascontiguousarray(pixels[None],dtype=np.float32)
-                last=forward(pose,patch/255-.5)[0].ravel()
+                last=predict(patch)
                 if visible:
-                    mirrored=forward(pose,np.ascontiguousarray(patch[:,:,:,::-1])/255-.5)[0].ravel()
+                    mirrored=predict(np.ascontiguousarray(patch[:,:,:,::-1]))
                     mirror=mirrored[:point_count].reshape(len(JOINTS),2)
                     mirror[:,0]*=-1
                     mirrored[:point_count]=mirror[MIRROR].ravel()
@@ -379,6 +392,10 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
                 floor_sample=measure_floor(image,k)
                 if floor_sample is not None:
                     lattice.append((i,floor_sample))
+                    if calibrated:
+                        if joint_model is None:
+                            joint_model=load_network("calibrated-joint-heatmaps.onnx")
+                        joint_samples.append((i,floor_sample,observe_joints(image,k,joint_model)))
             if detector is not None and i%floor_stride==0:
                 h,w=image.shape[:2]
                 target=(round(w*min(1.,400/max(h,w))),round(h*min(1.,400/max(h,w))))
@@ -449,7 +466,7 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
     independent_position=False
     orbit_correction=False
     background_translation=False
-    gravity_frames=metric_floor_frames=0
+    gravity_frames=metric_floor_frames=joint_sample_count=0
     if variant=="facing":
         offset=circular_mean(wrapped(yaw-base_yaw),confidence)
         c,s=np.cos(offset),np.sin(offset)
@@ -562,6 +579,10 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
             positions,attitudes,gravity_frames,metric_floor_frames=refine_floor(
                 positions,attitudes,landmarks,observed,lattice,size,fps,static_center
             )
+            if calibrated:
+                positions,attitudes,joint_sample_count=refine_joints(
+                    positions,attitudes,observed,joint_samples,size,fps,static_center
+                )
         anchors,depth=camera_ray(positions,attitudes)
         pixels=(anchors*k.diagonal()[:2]+k[:2,2])/[dimensions["width"],dimensions["height"]]
         previous=None
@@ -593,6 +614,7 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
              independent_translation_head=independent_position,
              orbit_endpoint_corrected=orbit_correction,background_window_translation=background_translation,
              lattice_gravity_frames=gravity_frames,lattice_metric_frames=metric_floor_frames,
+             **({"calibrated_joint_samples":joint_sample_count} if calibrated else {}),
              foot_contact_coverage=float(contact_valid.mean()),anatomical_heading_weight=float(heading_support.mean()),
              rotation_high_frequency_deg2=float(np.mean(np.diff(step)**2)) if n>2 else None)
     d["latency_ms"]+=(total_cpu+process_time_ns()-tc)/1e6/n

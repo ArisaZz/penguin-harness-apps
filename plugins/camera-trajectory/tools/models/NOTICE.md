@@ -19,3 +19,7 @@ v10 的默认权重以 v9 发布权重为初始值，用独立种子及多焦距
 `proxy-focal.onnx` 是经程序化人体确认后使用的定焦先验，由 `eval/train_focal_v11.py` 用独立的 Blender 场景和已知变换的数字裁剪训练。权重 SHA-256 为 `2aba72bddafbab389d8897448b1141d9cc99032aa569dcd09a7e1f7f65133f92`。
 
 v11 标定人体权重使用 `eval/train_pose_v11.py --width 96`，以 v10 发布权重初始化，在独立多焦距数据上增加全姿态旋转误差监督。SHA-256 为 `af9454d0b659a22c88c3b7c6cbf66c784f78bbcd29fa9177b3b33bf4aab511f0`。
+
+`pelvis-landmarks-calibrated.onnx` 补充训练时独立改变人物朝向，使用 `eval/train_pose_v11.py` 的 `moderate` 训练族。SHA-256 为 `b3f1e79e755f009f3e7f404d7b3c9dcb56672497ae45e2b38ef2da36fbbaf18b`。
+
+`calibrated-joint-heatmaps.onnx` 用 `eval/train_landmarks_v11.py` 训练。独立读取关节像素置信度，并与标定地面测量结合。SHA-256 为 `15e103029c63f787d4533fafdef1ca234853b76534a686855b5b89a68ef3cdf2`。这两组新增权重按 Apache-2.0 随包分发，仅在用户提供内参或焦距且使用程序化人物路径时计算。
