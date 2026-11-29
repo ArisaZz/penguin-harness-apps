@@ -100,3 +100,7 @@ TUM RGB-D 的 Freiburg3 两段各取 240 张 RGB 帧。用独立动捕作世界�
 | 视频 · 提供正确等效焦距 | 18.16 → 18.16 | 27.58 → 27.58 | 3.53 → 3.53 | 2.99 → 2.99 | 12.35 → 12.71 |
 
 自动视频达到 40 cm。正式入口的配对误差一致，仍高于 15 cm／3°。同动 `018` 的正式 ATE 为 49.18 cm，遮挡 `004` 的默认视频 ATE 为 59.56 cm。三个入口完全遮挡误报均为 0/74 帧。十段通用影片轨迹逐段一致。
+
+## 脚下地面参考系的开发验证
+
+借鉴 TRAM 从静态背景估计机位和 SLAHMR 的足部接触约束。原型从首个可信站立区间固定双脚中点、地面法向和水平坐标轴，在人物起步后继续用同一原点。开发集 15 段中有 7 段地面可以注册。给定砖宽、用骨盆高度估尺度、用髋宽估尺度的地面机位原坐标 RMSE 分别为 3.67、8.93、5.25 cm，旋转 MAE 为 0.29°。接触判断在起步后仍可能误报。上述数字是有地面证据的工程试验，正式产品指标见 v14 表。 [TRAM](https://www.ecva.net/papers/eccv_2024/papers_ECCV/papers/01796.pdf) · [SLAHMR](https://openaccess.thecvf.com/content/CVPR2023/papers/Ye_Decoupling_Human_and_Camera_Motion_From_Videos_in_the_Wild_CVPR_2023_paper.pdf)
