@@ -6,7 +6,10 @@ import math
 import cv2
 import numpy as np
 
+from actor_world_fusion import separate_actor
 from calibrated_constraints import fixed_center
+from detail_heading import write_pose
+from part_heading import refine_part_heading
 from world_motion import Motion, choose_motion, continuing_pose, cost, overlap, relative_translation
 
 
@@ -151,6 +154,7 @@ class WorldTrack:
         self.mask_rejected = 0
         self.tracks_before_mask = 0
         self.cut = False
+        self.movie_heading = None
 
     def push(self, frame, gray, mask, points, k, shot):
         if self.anchor is None:
@@ -287,10 +291,23 @@ class WorldTrack:
             if refined is not None:
                 root,r_relative,pelvis_in_camera = refined
                 info["static_world_and_pelvis"] = True
-        if detail_heading is not None and not (fixed or near_fixed or self.cut):
-            refined = detail_heading.refine(data,root,r_relative,quaternion)
+        if detail_heading is not None and not self.cut:
+            refined = detail_heading.refine(data,root,r_relative,quaternion,fixed=fixed or near_fixed)
             if refined is not None:
                 root,r_relative,pelvis_in_camera = refined
+        heading = detail_heading.heading if detail_heading is not None else self.movie_heading
+        if self.movie_heading is not None and not self.cut:
+            p, r, used = refine_part_heading(data, root, r_relative, self.movie_heading.samples,
+                                             fixed=fixed or info.get("stationary_camera_center", False))
+            if used:
+                info["part_heading_frames"] = used
+                root, r_relative, pelvis_in_camera = write_pose(data, p, r, quaternion)
+        if metric and heading is not None and not near_fixed:
+            p, r, used = separate_actor(data, root, r_relative, heading.samples, translations*scale,
+                                        attitudes@BLENDER_TO_CV, trusted)
+            if used:
+                info["world_actor_refinement_frames"] = used
+                root, r_relative, pelvis_in_camera = write_pose(data, p, r, quaternion)
         relative = False
         if not self.cut and not metric and not fixed:
             ground_relative = model_counts["translation"] > 0 and trusted.mean() >= .74 and bool(measured)

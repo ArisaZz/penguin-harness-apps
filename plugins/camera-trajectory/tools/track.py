@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 
 from floor_signature import flat_render_support, suitable_proxy_view, verified_proxy_views
-from detail_heading import DetailHeading
+from detail_heading import DetailHeading, PartHeadingObservations
 from lens_refinement import refine_video_lens
 from foreground import background_mask, foreground_box
 from ground import ground_step, vanishing_axes
@@ -218,9 +218,11 @@ def movie_input(images, intrinsics, subject_height, world):
     wall=(perf_counter_ns()-started[1]-reading_wall)/1e6
     k = dict(intrinsics)
     lens = k.pop("_lens",None)
+    if use_proxy:
+        world.movie_heading = PartHeadingObservations(reflect=True)
     result=_track(chain(opening,buffered,source),k,
                   "views-review" if use_proxy else "movie-generic",subject_height,world,
-                  refine_video_pose=use_proxy and k.get("estimated",False))
+                  refine_video_pose=use_proxy and k.get("estimated",False), detail_heading=world.movie_heading)
     d=result["diagnostics"]
     d.update(variant="movie",movie_backend="proxy-geometry" if use_proxy else "general-video",
              movie_probe_cpu_ms=cpu,rendered_subject_verified=verified_proxy,late_proxy_verified=late_proxy)

@@ -33,3 +33,5 @@ v11 标定人体权重使用 `eval/train_pose_v11.py --width 96`，以 v10 发�
 `calibrated-body-parts.onnx` 使用原图中的头、骨盆、双脚三个局部裁剪，监督机位坐标下的朝向、骨盆射线和深度。先运行 `eval/detail_pose_trial.py collect --include-feet`，再用 `eval/train_body_parts.py --epochs 40` 训练。仅标定图像入口使用，按 Apache-2.0 随包分发。SHA-256 为 `e36f06cb4012d3e9a1b06d3614b2941ab097b2b972c395e86dac8fc8e85b13fc`。
 
 `calibrated-temporal-heading.onnx` 用标定开发片中头部和人体局部观测的短时序列估计航向修正，以 Blender 依赖图读取的骨盆系旋转监督。由 `eval/v19_heading_experiment.py --export` 导出，仅标定图像入口使用，按 Apache-2.0 随包分发。SHA-256 为 `528c74d2a4b52fd7c9527ea753eb00cc37d88221f9c4ebff850323cc1208cf55`。
+
+`calibrated-part-heading.onnx` 使用头部、肩部和骨盆的独立卷积分支，估计机位坐标中的人体横轴。训练时用 Blender 位姿和关节点作监督。用 `eval/v20_heading_training.py collect` 采样并由 `eval/train_heading_parts.py` 拟合导出。权重用于标定图像和通过素模确认的视频，按 Apache-2.0 随包分发。SHA-256 为 `b3f8116e136c63e827f167fdb012f0c476dc4d6f3c5d183bf65db979e2789c14`。

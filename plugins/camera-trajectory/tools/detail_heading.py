@@ -5,12 +5,14 @@ import numpy as np
 
 from calibrated_joints import CV_AXES, yaw_matrices
 from face_heading import HEAD_CROP_EXTENT_M, observe_face, refine_face
+from part_heading import refine_part_heading
 from pose_crop import JOINTS, REFERENCE_HEIGHT
 from subject_pose import load_network, sigmoid
 from temporal import gaussian, local_average
 from temporal_heading import refine_sequence_heading
 
 DETAIL_SIZE = 48
+HEADING_PART_EXTENTS_M = (.46,.70,.61)
 
 
 def heading_context(prediction):
@@ -48,6 +50,71 @@ def observe_body_parts(model, image, camera, pixels, information, prediction, in
     model.setInput(parts[None].astype(np.float32)/255-.5, "parts")
     model.setInput(geometry[None], "geometry")
     return np.r_[index, model.forward().ravel(), information[2:4], information[6]]
+
+
+def heading_part_inputs(image, camera, information, prediction):
+    joints = prediction[:2*len(JOINTS)].reshape(-1,2)
+    centers = np.array([information[:2],joints[3:5].mean(axis=0),
+                        .65*information[2:4]+.35*joints[1:3].mean(axis=0)])
+    radius = 4*np.exp(information[6])
+    crops = [detail_crop(image,camera,center,radius,extent)
+             for center,extent in zip(centers,HEADING_PART_EXTENTS_M,strict=True)]
+    return np.concatenate(crops,axis=2).transpose(2,0,1),np.r_[centers.ravel(),information[[4,5,6]]]
+
+
+class PartHeadingObservations:
+    def __init__(self, reflect=False):
+        self.model = None
+        self.samples = []
+        self.reflect = reflect
+
+    def observe(self, index, image, camera, prediction, information=None):
+        if self.model is None:
+            self.model, _ = load_network("calibrated-part-heading.onnx")
+        if information is None:
+            information = heading_context(prediction)
+        crops, geometry = heading_part_inputs(image, camera, information, prediction)
+        images, context = crops[None], geometry[None]
+        if self.reflect:
+            images = np.stack((crops, crops[:, :, ::-1]))
+            context = np.stack((geometry, geometry*[-1,1,-1,1,-1,1,1,-1,1]))
+        self.model.setInput(np.ascontiguousarray(images, dtype=np.float32)/255-.5, "crops")
+        self.model.setInput(context.astype(np.float32), "geometry")
+        output = self.model.forward().reshape(-1, 4)
+        right, quality = output[0, :3], sigmoid(output[0, 3])
+        if self.reflect:
+            mirrored, confidence = output[1, :3], sigmoid(output[1, 3])
+            right = right/max(.04, np.linalg.norm(right))
+            mirrored = mirrored*[1.,-1.,-1.]/max(.04, np.linalg.norm(mirrored))
+            agreement = np.clip((right@mirrored-.1)/.78, 0., 1.)
+            right = quality*right+confidence*mirrored
+            quality = .5*(quality+confidence)*agreement
+        observation = np.r_[index, right, quality]
+        if np.isfinite(observation).all():
+            self.samples.append(observation)
+
+
+def write_pose(data, position, rotation, quaternion):
+    k = data["intrinsics"]
+    dimensions = np.array([k["width"], k["height"]])
+    focal, principal = np.array([k["fx"], k["fy"]]), np.array([k["cx"], k["cy"]])
+    sensor = -np.einsum("ni,nij->nj", position, rotation)
+    depth = np.maximum(.25, -sensor[:, 2])
+    pixels = (sensor[:, :2]*[1., -1.]/depth[:, None]*focal+principal)/dimensions
+    previous = None
+    for frame, xyz, basis, uv, z in zip(data["frames"], position, rotation, pixels, depth, strict=True):
+        q = quaternion(basis)
+        if previous is not None and q @ previous < 0:
+            q = -q
+        frame.update(position=xyz.tolist(), quaternion=q.tolist())
+        frame["subject"].update(anchor=uv.tolist(), depth_m=float(z))
+        previous = q
+    angular_step = (np.einsum("nij,nij->n", rotation[1:], rotation[:-1])-1)*.5
+    step_degrees = np.degrees(np.arccos(np.clip(angular_step,-1.,1.)))
+    data["diagnostics"]["rotation_high_frequency_deg2"] = (
+        float(np.mean(np.diff(step_degrees)**2)) if len(position)>2 else None
+    )
+    return position, rotation, sensor
 
 
 def refine_body_parts(data, position, rotation, samples):
@@ -91,6 +158,7 @@ class DetailHeading:
         self.face_model = None
         self.parts_model = None
         self.sequence_model = None
+        self.heading = PartHeadingObservations()
         self.samples = []
         self.faces = []
         self.parts = []
@@ -121,44 +189,32 @@ class DetailHeading:
         parts = observe_body_parts(self.parts_model, image, camera, pixels, information, prediction, index)
         if np.isfinite(parts).all():
             self.parts.append(parts)
+        self.heading.observe(index, image, camera, prediction, information)
 
-    def refine(self, data, position, rotation, quaternion):
-        if data["diagnostics"].get("stationary_camera_center"):
-            return None
-        detail = self.refine_detail(data, position, rotation)
-        if detail is not None:
-            position, rotation, detail_count = detail
-            data["diagnostics"]["detail_heading_frames"] = detail_count
-        position, rotation, face_count = refine_face(data, position, rotation, self.faces)
-        position, rotation, parts_count = refine_body_parts(data, position, rotation, self.parts)
-        position, rotation, sequence_count, self.sequence_model = refine_sequence_heading(
-            data, position, rotation, self.faces, self.parts, self.sequence_model)
-        if detail is None and not face_count and not parts_count and not sequence_count:
+    def refine(self, data, position, rotation, quaternion, fixed=False):
+        fixed = fixed or data["diagnostics"].get("stationary_camera_center", False)
+        detail = None
+        face_count = parts_count = sequence_count = 0
+        if not fixed:
+            detail = self.refine_detail(data, position, rotation)
+            if detail is not None:
+                position, rotation, detail_count = detail
+                data["diagnostics"]["detail_heading_frames"] = detail_count
+            position, rotation, face_count = refine_face(data, position, rotation, self.faces)
+            position, rotation, parts_count = refine_body_parts(data, position, rotation, self.parts)
+            position, rotation, sequence_count, self.sequence_model = refine_sequence_heading(
+                data, position, rotation, self.faces, self.parts, self.sequence_model)
+        position, rotation, part_heading_count = refine_part_heading(
+            data, position, rotation, self.heading.samples, fixed=fixed, calibrated=True)
+        if detail is None and not face_count and not parts_count and not sequence_count and not part_heading_count:
             return None
         data["diagnostics"]["face_heading_frames"] = face_count
         data["diagnostics"]["body_parts_frames"] = parts_count
         if sequence_count:
             data["diagnostics"]["temporal_heading_frames"] = sequence_count
-        k = data["intrinsics"]
-        dimensions = np.array([k["width"], k["height"]])
-        focal, principal = np.array([k["fx"], k["fy"]]), np.array([k["cx"], k["cy"]])
-        sensor = -np.einsum("ni,nij->nj", position, rotation)
-        depth = np.maximum(.25, -sensor[:, 2])
-        pixels = (sensor[:, :2]*[1., -1.]/depth[:, None]*focal+principal)/dimensions
-        previous = None
-        for frame, xyz, basis, uv, z in zip(data["frames"], position, rotation, pixels, depth, strict=True):
-            q = quaternion(basis)
-            if previous is not None and q @ previous < 0:
-                q = -q
-            frame.update(position=xyz.tolist(), quaternion=q.tolist())
-            frame["subject"].update(anchor=uv.tolist(), depth_m=float(z))
-            previous = q
-        angular_step = (np.einsum("nij,nij->n", rotation[1:], rotation[:-1])-1)*.5
-        step_degrees = np.degrees(np.arccos(np.clip(angular_step,-1.,1.)))
-        data["diagnostics"]["rotation_high_frequency_deg2"] = (
-            float(np.mean(np.diff(step_degrees)**2)) if len(position)>2 else None
-        )
-        return position, rotation, sensor
+        if part_heading_count:
+            data["diagnostics"]["part_heading_frames"] = part_heading_count
+        return write_pose(data, position, rotation, quaternion)
 
     def refine_detail(self, data, position, rotation):
         frames = data["frames"]
