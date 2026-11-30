@@ -4,6 +4,7 @@ import numpy as np
 
 from calibrated_joints import yaw_matrices
 from face_heading import CV_AXES
+from temporal import smooth_with_velocity
 from temporal_heading import motion_support
 
 
@@ -103,3 +104,16 @@ def refine_part_heading(data, position, rotation, samples, fixed=False, calibrat
         return position, rotation, 0
     turn = yaw_matrices(shift)
     return np.einsum("nij,nj->ni", turn, position), turn@rotation, count
+
+
+def corroborated_turn(rotation, samples, observed, fps):
+    values = np.asarray(samples)
+    index = values[:, 0].astype(int)
+    evidence = np.clip((values[:, 4]-.57)/.37, 0., 1.)*observed[index]
+    right = np.einsum("nij,nj->ni", rotation[index], values[:, 1:4]*CV_AXES)
+    yaw = np.arctan2(rotation[:, 1, 0], rotation[:, 0, 0])
+    measured = yaw[index]-np.arctan2(right[:, 1], right[:, 0])
+    offset, certainty = local_heading(measured, evidence, index, yaw, max(.5, .32*fps))
+    correction = smooth_with_velocity((offset*certainty**2)[:, None], max(.5, .09*fps),
+                                      max(2, round(.16*fps)-1)).ravel()
+    return .95*correction*np.clip((abs(correction)-.11)/.09, 0., 1.)

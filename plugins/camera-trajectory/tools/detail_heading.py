@@ -5,11 +5,11 @@ import numpy as np
 
 from calibrated_joints import CV_AXES, yaw_matrices
 from face_heading import HEAD_CROP_EXTENT_M, observe_face, refine_face
-from part_heading import refine_part_heading
+from part_heading import corroborated_turn, refine_part_heading, view_support
 from pose_crop import JOINTS, REFERENCE_HEIGHT
 from subject_pose import load_network, sigmoid
-from temporal import gaussian, local_average
-from temporal_heading import refine_sequence_heading
+from temporal import gaussian, local_average, smooth_with_velocity
+from temporal_heading import motion_support, refine_sequence_heading
 
 DETAIL_SIZE = 48
 HEADING_PART_EXTENTS_M = (.46,.70,.61)
@@ -151,6 +151,60 @@ def refine_body_parts(data, position, rotation, samples):
     return center, attitude, count
 
 
+def reconcile_moving_pose(data, position, rotation, parts, heading):
+    """Keep the pelvis ray, position and heading consistent during co-motion."""
+    if len(parts)<6 or len(heading)<6 or len(position)<6:
+        return position, rotation, 0
+    motion = motion_support(data, rotation)
+    if motion<=0:
+        return position, rotation, 0
+    frames = data["frames"]
+    fps = data["fps"]
+    edge = max(2, round(.16*fps)-1)
+    visible = np.asarray([frame["subject"]["observed"] for frame in frames])
+    view = view_support(data, position, rotation)
+    refined_position = position
+    refined_rotation = rotation
+    if view>0:
+        turn = yaw_matrices(view*corroborated_turn(rotation, heading, visible, fps))
+        refined_position = (turn@position[:, :, None])[:, :, 0]
+        refined_rotation = turn@rotation
+
+    # Reconcile the full-frame and independently cropped pelvis measurements.
+    # An angular inconsistency changes the transverse position at the same depth.
+    k = data["intrinsics"]
+    anchor = np.asarray([frame["subject"]["landmark_anchor"] for frame in frames])
+    ray = (anchor*[k["width"], k["height"]]-[k["cx"], k["cy"]])/[k["fx"], k["fy"]]
+    ray = smooth_with_velocity(ray, max(.5, .075*fps), edge)
+    values = np.asarray(parts)
+    index = values[:, 0].astype(int)
+    measured = values[:, 9:11]+values[:, 4:6]/4
+    quality = sigmoid(values[:, 7])*sigmoid(values[:, 8])*visible[index]
+    correction, support = local_average(index, measured-ray[index], quality, len(position), max(.5, .14*fps))
+    correction /= np.maximum(.40, support[:, None])
+    agreement = np.clip((.060-np.linalg.norm(correction, axis=1))/.044, 0., 1.)
+    ray += .5*correction
+    sensor = -np.einsum("ni,nij->nj", refined_position, refined_rotation)
+    depth = np.maximum(.25, -sensor[:, 2])
+    delta = ray-sensor[:, :2]*[1., -1.]/depth[:, None]
+    magnitude = np.linalg.norm(delta, axis=1)
+    weight = .80*motion*visible*agreement*np.clip((magnitude-.012)/.018, 0., 1.)
+    sensor[:, :2] += delta*depth[:, None]*weight[:, None]*[1., -1.]
+    refined_position = -(refined_rotation@sensor[:, :, None])[:, :, 0]
+
+    if view>0:
+        yaw = np.unwrap(np.arctan2(refined_rotation[:, 1, 0], refined_rotation[:, 0, 0]))
+        window = max(.5, .10*fps)
+        curve = smooth_with_velocity(yaw[:, None], window, edge).ravel()
+        refined_rotation = yaw_matrices(view*(curve-yaw))@refined_rotation
+        path = smooth_with_velocity(refined_position, window, edge)
+        refined_position += view*(path-refined_position)
+
+    count = int(np.count_nonzero((np.linalg.norm(refined_position-position, axis=1)>.006) |
+                                 (np.linalg.norm(refined_rotation-rotation, axis=(1, 2))>.018)))
+    return refined_position, refined_rotation, count
+
+
 class DetailHeading:
     def __init__(self):
         self.model = None
@@ -206,7 +260,11 @@ class DetailHeading:
                 data, position, rotation, self.faces, self.parts, self.sequence_model)
         position, rotation, part_heading_count = refine_part_heading(
             data, position, rotation, self.heading.samples, fixed=fixed, calibrated=True)
-        if detail is None and not face_count and not parts_count and not sequence_count and not part_heading_count:
+        reconciled = 0
+        if not fixed:
+            position, rotation, reconciled = reconcile_moving_pose(data, position, rotation, self.parts,
+                                                                   self.heading.samples)
+        if detail is None and not (face_count or parts_count or sequence_count or part_heading_count or reconciled):
             return None
         data["diagnostics"]["face_heading_frames"] = face_count
         data["diagnostics"]["body_parts_frames"] = parts_count
@@ -214,6 +272,8 @@ class DetailHeading:
             data["diagnostics"]["temporal_heading_frames"] = sequence_count
         if part_heading_count:
             data["diagnostics"]["part_heading_frames"] = part_heading_count
+        if reconciled:
+            data["diagnostics"]["motion_reconciled_frames"] = reconciled
         return write_pose(data, position, rotation, quaternion)
 
     def refine_detail(self, data, position, rotation):

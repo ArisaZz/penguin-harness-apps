@@ -432,6 +432,7 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
     result=baseline(observe(),intrinsics,"smooth-review" if review else "smooth",height)
     tc,tw=process_time_ns(),perf_counter_ns()
     frames=result["frames"]
+    shots=np.asarray([frame["shot"] for frame in frames])
     dimensions=result["intrinsics"]
     n=len(frames)
     base_positions=np.asarray([f["position"] for f in frames])
@@ -546,7 +547,7 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
                                     np.clip(height_obs-camera_height,-.25,.25)*.16,0.)
             if adjust_vertical:
                 height_fit=plane_chain(camera_height+contact_height,observed=observed & contact_valid,
-                                       edges=ratios,strength=110.)
+                                       edges=ratios,strength=110.,fps=fps,shots=shots)
                 positions[:,2]=height_fit-.89*size
                 horizontal=np.sqrt(np.maximum(.3,radii**2-positions[:,2]**2))
                 positions[:,:2]=horizontal[:,None]*np.column_stack((np.sin(yaw),-np.cos(yaw)))
@@ -563,7 +564,8 @@ def precise_track(images, intrinsics, variant, height, baseline, to_quaternion, 
             positions=vector_position(yaw,pitch,radii,aim)
             old_height=positions[:,2]+.89*size
             contact_height=np.where(contact_valid,np.clip(height_obs-old_height,-.25,.25)*.23,0.)
-            height_fit=plane_chain(old_height+contact_height,observed=observed & contact_valid,edges=ratios,strength=95.)
+            height_fit=plane_chain(old_height+contact_height,observed=observed & contact_valid,
+                                   edges=ratios,strength=95.,fps=fps,shots=shots)
             positions[:,2]=height_fit-.89*size
             horizontal=np.sqrt(np.maximum(.3,radii**2-positions[:,2]**2))
             positions[:,:2]=horizontal[:,None]*np.column_stack((np.sin(yaw),-np.cos(yaw)))

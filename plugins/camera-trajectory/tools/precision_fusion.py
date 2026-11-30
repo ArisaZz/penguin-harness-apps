@@ -48,7 +48,7 @@ def anatomical_scale(radii, pitch, landmarks, length_factor, fps, observed):
     return radii * np.exp(.45*filtered)
 
 
-def plane_chain(original, edges, observed, strength):
+def plane_chain(original, edges, observed, strength, fps, shots):
     """Solve a metric camera-height chain with homography ratios on its edges."""
     if len(edges)<4:
         return original
@@ -89,9 +89,14 @@ def plane_chain(original, edges, observed, strength):
     for i in range(len(indices)-2,-1,-1):
         fitted[i]=(rhs[i]-upper[i]*fitted[i+1])/diag[i]
     ratio=np.clip(fitted-log_h,-.33,.33)
-    change=np.interp(np.arange(len(original)),indices,ratio)
-    change[:first]=0
-    change[last+1:]=0
+    time=np.arange(len(original))
+    change=np.interp(time,indices,ratio)
+    # A finite blend preserves velocity as the last floor observation expires.
+    distance=np.maximum(0,np.maximum(first-time,time-last))
+    transition=np.clip(distance/max(2.,.32*fps),0.,1.)
+    adjacent=(time>=first)|(shots==shots[first])
+    adjacent&=(time<=last)|(shots==shots[last])
+    change*=adjacent*(.5+.5*np.cos(np.pi*transition))
     return np.where(original>.16,original*np.exp(change),original)
 
 

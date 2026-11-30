@@ -213,6 +213,10 @@ def build(payload,profile,progress=False,*,mode="world"):
         camera.parent = subject_root
     scene["camera_trajectory_mode"] = mode
     scene["camera_trajectory_unit"] = world.get("unit", "m") if mode == "world" else "m"
+    if mode == "world":
+        confidence = world.get("diagnostics", {}).get("confidence")
+        if isinstance(confidence, str):
+            scene["camera_trajectory_confidence"] = confidence
     camera.rotation_mode = "QUATERNION"
     scene.camera = camera
     scene.render.resolution_x,scene.render.resolution_y = w,h

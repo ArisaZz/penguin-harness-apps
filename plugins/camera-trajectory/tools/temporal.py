@@ -17,6 +17,17 @@ def gaussian(values, sigma):
     return np.column_stack([np.convolve(x,weights,mode="valid") for x in padded.T])
 
 
+def smooth_with_velocity(values, sigma, edge_frames):
+    """Smooth a trajectory without implicitly stopping it at the shot boundaries."""
+    step = np.diff(values, axis=0)
+    first = np.median(step[:edge_frames], axis=0)
+    last = np.median(step[-edge_frames:], axis=0)
+    radius = max(1, round(3*sigma))
+    time = np.arange(1, radius+1)[:, None]
+    padded = np.vstack((values[:1]-time[::-1]*first, values, values[-1:]+time*last))
+    return gaussian(padded, sigma)[radius:-radius]
+
+
 def local_average(index, values, weights, count, sigma):
     """Accumulate Gaussian-weighted values and support from sparse observations."""
     radius = min(count-1, max(1, round(3*sigma)))
