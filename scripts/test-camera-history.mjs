@@ -336,38 +336,40 @@ try {
     await waitStatus(cancelled, "cancelled");
     assert.equal((await client.post(cancelled + "/retry")).status(), 202);
     const completed = await waitStatus(cancelled, "completed");
-    assert.equal(completed.variant, "subject_relative");
-    assert.equal(completed.subjectExport, undefined);
-    assert.deepEqual(
-      await (await client.get(cancelled + "/subject")).body(),
-      await (await client.get(cancelled + "/trajectory")).body(),
-    );
-    assert.equal((await client.post(cancelled + "/subject")).status(), 200);
-    const savedFiles = await readdir(join(storage, "jobs", completed.id));
-    assert.equal(savedFiles.includes("subject-trajectory.json"), false);
+    assert.equal(completed.variant, "fixed_ground");
+    assert.equal(completed.subjectExport, "available");
 
-    // Retrying a saved fixed-ground job retains its original two stages.
-    const legacyId = "00000000-0000-4000-8000-000000000003";
-    const legacyDir = join(storage, "jobs", legacyId);
-    await mkdir(join(legacyDir, "images"), { recursive: true });
+    // Saved 0.9.2 jobs still retry in their original pelvis-only frame.
+    const pelvisId = "00000000-0000-4000-8000-000000000003";
+    const pelvisDir = join(storage, "jobs", pelvisId);
+    await mkdir(join(pelvisDir, "images"), { recursive: true });
     for (const name of ["00000.png", "00001.png"]) {
-      await writeFile(join(legacyDir, "images", name), frame);
+      await writeFile(join(pelvisDir, "images", name), frame);
     }
-    await writeFile(join(legacyDir, "intrinsics.json"), JSON.stringify(params));
+    await writeFile(join(pelvisDir, "intrinsics.json"), JSON.stringify(params));
     await writeFile(
-      join(legacyDir, "job.json"),
+      join(pelvisDir, "job.json"),
       JSON.stringify({
         ...completed,
-        id: legacyId,
-        name: "Saved fixed-ground job",
-        variant: "fixed_ground",
+        id: pelvisId,
+        name: "Saved pelvis-only job",
+        variant: "subject_relative",
         status: "cancelled",
         summary: undefined,
-        subjectExport: "absent",
+        subjectExport: undefined,
       }),
     );
-    const partial = origin + "/api/jobs/" + legacyId;
-    assert.equal((await client.post(partial + "/retry")).status(), 202);
+    const pelvisJob = origin + "/api/jobs/" + pelvisId;
+    assert.equal((await client.post(pelvisJob + "/retry")).status(), 202);
+    const retried = await waitStatus(pelvisJob, "completed");
+    assert.equal(retried.summary.primary_output, "subject_relative");
+    assert.equal(retried.subjectExport, undefined);
+    assert.deepEqual(
+      await (await client.get(pelvisJob + "/subject")).body(),
+      await (await client.get(pelvisJob + "/trajectory")).body(),
+    );
+
+    const partial = await uploadPair("cancel-pelvis", frame);
     await waitStatus(partial, "estimating_pelvis");
     const groundResponse = await client.get(partial + "/trajectory");
     assert.equal(groundResponse.status(), 200);
@@ -383,6 +385,11 @@ try {
     const broken = await uploadPair("damaged-png", frame.subarray(0, 24));
     const failed = await waitStatus(broken, "failed");
     assert.equal(failed.failure.stage, "tracking");
+    const groundCalibration = page.getByLabel("地面标定");
+    assert.equal(await groundCalibration.inputValue(), "auto");
+    await groundCalibration.selectOption("rect");
+    assert.ok(await page.getByLabel("第二条边长（米）").isVisible());
+    await groundCalibration.selectOption("auto");
     await page.getByLabel("输入类型").selectOption("png");
     await page.getByLabel("PNG 序列帧").setInputFiles(paths);
     await page
@@ -403,45 +410,45 @@ try {
       await context.request.get(await link.evaluate((a) => a.href))
     ).json();
     assert.equal(actual.frames.length, paths.length);
-    assert.equal(actual.primary_output, "subject_relative");
-    assert.equal(actual.reference_frame, "full_pelvis_bone");
-    assert.equal(actual.unit, "m");
-    assert.equal(actual.world, undefined);
-    assert.equal(actual.diagnostics.variant, "anatomical");
-    assert.ok(
-      actual.frames.every(
-        (f) =>
-          f.position.length === 3 &&
-          f.position.every(Number.isFinite) &&
-          Math.abs(Math.hypot(...f.quaternion) - 1) < 1e-5 &&
-          f.pelvis_in_ground === undefined,
-      ),
-    );
-    assert.equal(await link.textContent(), "相机相对骨盆 JSON");
+    assert.equal(actual.primary_output, "fixed_ground");
     assert.equal(
-      await page.locator('a[href$="/subject?download=1"]').count(),
+      actual.coordinate_system,
+      "blender_z_up_camera_to_ground_quaternion_wxyz",
+    );
+    assert.equal(actual.world.camera_valid.length, paths.length);
+    assert.equal(
+      await page
+        .getByRole("button", {
+          name: /生成相机相对骨盆 JSON|补算历史任务的骨盆轨迹/,
+        })
+        .count(),
       0,
     );
-    assert.equal(await page.getByLabel("地面标定").count(), 0);
+    const relative = page.locator('a[href$="/subject?download=1"]');
+    await relative.waitFor({ timeout: 60000 });
+    const subject = await (
+      await client.get(await relative.evaluate((a) => a.href))
+    ).json();
+    assert.equal(subject.diagnostics.variant, "anatomical");
     assert.ok(
-      actual.frames.every(
+      subject.frames.every(
         (frame) =>
           Number.isFinite(frame.head_heading_support) &&
           Number.isFinite(frame.head_heading_adjustment_deg),
       ),
     );
     assert.ok(
-      actual.frames.every(
+      subject.frames.every(
         (frame) => typeof frame.occlusion_recovery === "string",
       ),
     );
     assert.ok(
-      actual.frames.every(
+      subject.frames.every(
         (frame) => typeof frame.occlusion_bridged === "boolean",
       ),
     );
     assert.equal(
-      actual.coordinate_system,
+      subject.coordinate_system,
       "blender_z_up_camera_to_subject_root_quaternion_wxyz",
     );
     if (env.blender.version) {
@@ -471,16 +478,14 @@ try {
     const data = await (
       await context.request.get(await link.evaluate((a) => a.href))
     ).json();
-    assert.equal(await link.textContent(), "相机相对骨盆 JSON");
-    assert.equal(data.primary_output, "subject_relative");
-    assert.equal(data.diagnostics.variant, "anatomical");
-    assert.equal(data.world, undefined);
-    await page.getByRole("heading", { name: "相机相对骨盆的轨迹" }).waitFor();
-    assert.ok(await page.locator(".camera-world-unavailable").isHidden());
-    assert.equal(
-      await page.getByRole("button", { name: "固定地面系" }).count(),
-      0,
-    );
+    const pelvisLink = page.locator('a[href$="/subject?download=1"]');
+    await pelvisLink.waitFor();
+    const pelvis = await (
+      await context.request.get(await pelvisLink.evaluate((a) => a.href))
+    ).json();
+    assert.equal(pelvis.primary_output, "subject_relative");
+    assert.equal(pelvis.frames.length, data.frames.length);
+    assert.equal(data.diagnostics.variant, "fixed_ground");
     assert.equal(data.fps, 25);
     assert.equal(data.intrinsics.estimated, true);
     assert.ok(data.frames.length >= 2);
@@ -524,7 +529,12 @@ try {
       await page.getByRole("button", { name: "暂停", exact: true }).click();
     assert.ok(await videoPlayer.isHidden());
     await page
-      .getByText("长边视角按 60° 估算，机位距离为近似值。", { exact: true })
+      .getByText(
+        data.world.status === "observable"
+          ? "地面已定位，距离采用相对单位。 内参为估计值。"
+          : "地面未能定位。 内参为估计值。",
+        { exact: true },
+      )
       .waitFor();
   }
   // All tasks in this test live under the temporary workbench data root.

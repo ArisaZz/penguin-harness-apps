@@ -613,3 +613,5 @@
 .evolution-split {
   font-size: 10px;
 }
+
+.camera-calibration-preview { display: block; max-width: 100%; height: auto; cursor: crosshair; }

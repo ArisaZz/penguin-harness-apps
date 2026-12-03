@@ -748,7 +748,8 @@ export default {
               createdAt: new Date().toISOString(),
               name: name || "PNG sequence",
               container: video ? (ext as Container) : "png",
-              variant: "subject_relative",
+              variant: "fixed_ground",
+              subjectExport: "absent",
               ...(video ? { videoUpload: true } : { frameCount: expected }),
               height: 1.65,
               status: "queued",
@@ -868,6 +869,56 @@ export default {
               return { status: 405, body: { error: "method_not_allowed" } };
             if (upload.next !== upload.expected)
               return { status: 400, body: { error: "invalid_sequence" } };
+            if (request.body != null || request.bytes?.length) {
+              try {
+                if ((request.bytes?.length ?? 0) > 4096) throw new Error();
+                const options = request.bytes?.length
+                  ? JSON.parse(new TextDecoder().decode(request.bytes))
+                  : request.body;
+                if (options?.ground_calibration !== undefined) {
+                  const spec = options.ground_calibration;
+                  const positive = (n: unknown) =>
+                    typeof n === "number" && Number.isFinite(n) && n > 0;
+                  const rectangle =
+                    Array.isArray(spec?.corners) &&
+                    spec.corners.length === 4 &&
+                    spec.corners.every(
+                      (p: unknown) =>
+                        Array.isArray(p) &&
+                        p.length === 2 &&
+                        p.every(
+                          (n: unknown) =>
+                            typeof n === "number" &&
+                            Number.isFinite(n) &&
+                            n >= 0 &&
+                            n <= 1,
+                        ),
+                    ) &&
+                    positive(spec.width_m) &&
+                    positive(spec.depth_m);
+                  if (
+                    !(rectangle || positive(spec?.tile_size_m)) ||
+                    (rectangle && spec.tile_size_m !== undefined)
+                  )
+                    throw new Error();
+                  await atomicJson(
+                    path.join(dir, "ground-calibration.json"),
+                    rectangle
+                      ? {
+                          corners: spec.corners,
+                          width_m: spec.width_m,
+                          depth_m: spec.depth_m,
+                        }
+                      : { tile_size_m: spec.tile_size_m },
+                  );
+                }
+              } catch {
+                return {
+                  status: 400,
+                  body: { error: "invalid_ground_calibration" },
+                };
+              }
+            }
             owned.add(job.id);
             try {
               await save(job);
