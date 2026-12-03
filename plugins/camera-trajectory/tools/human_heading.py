@@ -1,5 +1,7 @@
 """Pelvis heading and lateral axis from a person and their mirrored image."""
 
+from dataclasses import dataclass
+
 import cv2
 import numpy as np
 from heading import wrap
@@ -131,6 +133,14 @@ def paired_hip_axis(hips, mirrored):
     return axis / np.linalg.norm(axis)
 
 
+@dataclass
+class PairedTorso:
+    hip: np.ndarray
+    span: float
+    angle: float
+    axis: np.ndarray | None
+
+
 class HumanHeading:
     def __init__(self, detector, pose):
         self.detector = detector
@@ -155,7 +165,7 @@ class HumanHeading:
     def track_view(self, image, k, target, time, view, subject_span=None):
         height, width = image.shape[:2]
         side = min(height, width)
-        prior = self.rois[view] if time - self.last_seen[view] <= 0.36 else None
+        prior = self.rois[view] if 0 <= time - self.last_seen[view] <= 0.36 else None
         if (
             subject_span is not None
             and prior is not None
@@ -201,10 +211,10 @@ class HumanHeading:
                 return result
         return None
 
-    def measure(self, image, k, target, time, subject_span=None):
+    def paired_torso(self, image, k, target, time, subject_span=None):
         normal = self.track_view(image, k, target, time, 0, subject_span)
         if normal is None:
-            return np.nan, None
+            return None
         edge = np.array([image.shape[1] - 1, 0])
         flip = np.array([-1, 1])
         mirrored_k = k.copy()
@@ -213,16 +223,22 @@ class HumanHeading:
             cv2.flip(image, 1), mirrored_k, target * flip + edge, time, 1, subject_span
         )
         if mirrored is None:
-            return np.nan, None
+            return None
         angle, hip, span, hips = normal
-        other, mirrored_hip, _, mirrored_hips = mirrored
-        if np.linalg.norm(hip - (mirrored_hip * flip + edge)) > 0.45 * span:
-            return np.nan, None
+        other, mirrored_hip, other_span, mirrored_hips = mirrored
+        other_hip = mirrored_hip * flip + edge
+        if np.linalg.norm(hip - other_hip) > 0.45 * span:
+            return None
         axis = (
             paired_hip_axis(hips, mirrored_hips)
             if hips is not None and mirrored_hips is not None
             else None
         )
-        if abs(wrap(angle + other)) > np.deg2rad(30):
-            return np.nan, axis
-        return angle + 0.5 * wrap(-other - angle), axis
+        facing = np.nan
+        if abs(wrap(angle + other)) <= np.deg2rad(30):
+            facing = angle + 0.5 * wrap(-other - angle)
+        return PairedTorso((hip + other_hip) / 2, (span + other_span) / 2, facing, axis)
+
+    def measure(self, image, k, target, time, subject_span=None):
+        torso = self.paired_torso(image, k, target, time, subject_span)
+        return (torso.angle, torso.axis) if torso is not None else (np.nan, None)

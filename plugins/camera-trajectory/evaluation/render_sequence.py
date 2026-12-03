@@ -23,6 +23,9 @@ CASES = (
     "co-motion",
     "ground-crossing",
     "ground-dolly",
+    "ground-pivot",
+    "pan-turn",
+    "pan-dolly-turn",
     "camera-roll",
     "dolly",
     "occlusion",
@@ -349,13 +352,21 @@ def generate(args):
                 bones["Pelvis"].rotation_euler.x = bones["Pelvis"].rotation_euler.y = 0
         root = rig.location.copy()
         cam.location = root + Vector(offset if moving or training else (0, -3, 0.5))
-        if args.case in ("ground-crossing", "ground-dolly"):
+        if args.case in ("ground-crossing", "ground-dolly", "ground-pivot"):
             # Both feet rest through the first second; only one of the cameras travels.
             progress = max(0.0, (u - 0.2) / 0.8)
             rig.location.x = 1.35 * progress
             for side, sign in (("Left", 1), ("Right", -1)):
                 bones[side + " leg"].rotation_euler.x = sign * 0.32 * math.sin(4 * math.pi * progress)
             cam.location = (0.15, -4.5 + (1.1 * u if args.case == "ground-dolly" else 0), 1.5)
+            if args.case == "ground-pivot":
+                rig.location.x = 0.35 * progress
+                bones["Pelvis"].rotation_euler.z = math.radians(135) * progress
+        if args.case in ("pan-turn", "pan-dolly-turn"):
+            rig.location.x = -0.85 + 1.7 * u
+            bones["Pelvis"].rotation_euler.z = math.radians(140) * u
+            travel = 0.65 * u if args.case == "pan-dolly-turn" else 0.0
+            cam.location = (0.1 + travel, -4.5, 1.45)
         if blocker is not None:
             center = root.lerp(cam.location, rng.uniform(0.24, 0.62))
             lateral = Vector((-offset[1], offset[0], 0)).normalized()
@@ -380,8 +391,12 @@ def generate(args):
             target = aim if target is None else target.lerp(aim, 0.25)
         else:
             target = root + Vector((0, 0, 0.46))
-        if args.case in ("ground-crossing", "ground-dolly"):
+        if args.case in ("ground-crossing", "ground-dolly", "ground-pivot"):
             target = Vector((0.15, 0, 0.86))
+        if args.case in ("pan-turn", "pan-dolly-turn"):
+            # Same movement and pan in both shots, with an independent sideways dolly.
+            aim_x = rig.location.x + travel + 0.24 * math.sin(4 * math.pi * u)
+            target = Vector((aim_x, 0, 0.95))
         rotation = (target - cam.location).to_track_quat("-Z", "Y")
         if training and (
             not (args.varied_training or args.balanced_heading) or rng.random() < 0.50
@@ -456,7 +471,7 @@ def generate(args):
                 "probe_pixels": probes,
             }
         )
-        if args.case in ("ground-crossing", "ground-dolly"):
+        if args.case in ("ground-crossing", "ground-dolly", "ground-pivot"):
             soles = []
             for name in ("Left foot", "Right foot"):
                 foot = bpy.data.objects[name].evaluated_get(deps)

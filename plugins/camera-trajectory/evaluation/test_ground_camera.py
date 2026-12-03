@@ -13,6 +13,22 @@ from heading import rotation
 
 
 class GroundCameraTests(unittest.TestCase):
+    def test_background_mask_uses_measured_torso_at_tracking_resolution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "frame.png"
+            cv2.imwrite(str(path), np.zeros((200, 320), np.uint8))
+            k = np.array([[150., 0, 80], [0, 150., 50], [0, 0, 1.]])
+            f = {"frame": 0, "position": [0, 0, 1], "quaternion": [1, 0, 0, 0]}
+            prior = ground.view(path, f, k, (160, 100), 1.65)
+            f.update(torso_span_px=30., pelvis_ray_weight=1.)
+            measured = ground.view(path, f, k, (160, 100), 1.65)
+            self.assertEqual(measured.mask[50, 80], 0)
+            self.assertEqual(prior.mask[50, 105], 0)
+            self.assertEqual(measured.mask[50, 105], 255)
+            f["coarse_mask_center_cv"] = [0., 0., 1.]
+            conservative = ground.view(path, f, k, (160, 100), 1.65, True)
+            np.testing.assert_array_equal(conservative.mask, prior.mask & measured.mask)
+
     def test_contact_requires_two_stationary_feet_in_the_same_chart(self):
         poses = [(i, np.zeros(3), np.eye(3)) for i in range(0, 25, 4)]
         pair = np.array([[-0.12, 1.0, 0.0], [0.12, 1.0, 0.0]])

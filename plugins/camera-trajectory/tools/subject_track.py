@@ -408,6 +408,79 @@ def heading_targets(track, fps):
     return targets
 
 
+def verified_hip_track(pixels, blocked, fps, measure, measured):
+    """Find a repeatable projection error in torso-length units before relocating the root."""
+    n = len(pixels)
+    stride = max(1, round(0.36 * fps))
+
+    def offset(i):
+        torso = measure(i)
+        return (torso.hip - pixels[i]) / torso.span if torso is not None else None
+
+    def agrees(i, first, last, reference):
+        delta = offset(i)
+        if delta is None or np.linalg.norm(delta - reference) > 0.55:
+            return False
+        fraction = (i - first) / (last - first)
+        left, right, current = measure(first), measure(last), measure(i)
+        expected = (1 - fraction) * left.hip + fraction * right.hip
+        return np.linalg.norm(current.hip - expected) < 0.6 * current.span
+
+    fixed = {}
+    probes = np.unique(np.r_[np.arange(0, n, stride), n - 1])
+    runs = []
+    run = []
+    for i in probes:
+        delta = None if blocked[i] else offset(i)
+        if delta is None or not 0.65 < np.linalg.norm(delta) < 2.0:
+            run = []
+            continue
+        if run and (
+            blocked[run[-1][0] : i].any()
+            or np.linalg.norm(delta - np.median([d for _, d in run], axis=0)) > 0.55
+            or abs(np.log(measure(i).span / measure(run[-1][0]).span)) > 0.35
+        ):
+            run = []
+        if not run:
+            runs.append(run)
+        run.append((i, delta))
+
+    sample_step = max(1, round(0.08 * fps))
+    for run in runs:
+        if len(run) < 3 or run[-1][0] - run[0][0] < 0.6 * fps:
+            continue
+        reference = np.median([delta for _, delta in run], axis=0)
+        ids = [i for i, _ in run]
+        verified = set(ids)
+        for left, right in itertools.pairwise(ids):
+            for i in range(left + 1, right):
+                if (i in measured or (i - left) % sample_step == 0) and agrees(
+                    i, left, right, reference
+                ):
+                    verified.add(i)
+        verified = sorted(verified)
+        for group in np.split(
+            verified, np.flatnonzero(np.diff(verified) > max(1, round(0.24 * fps))) + 1
+        ):
+            if len(group) < 3:
+                continue
+            first, last = group[0], group[-1]
+            times = np.arange(first, last + 1)
+            samples = np.stack([np.r_[measure(i).hip, measure(i).span] for i in group])
+            targets = np.column_stack([np.interp(times, group, axis) for axis in samples.T])
+            direct = set(group)
+            fade = max(1, round(0.2 * fps))
+            for i, target in zip(times, targets):
+                weight = min(
+                    1,
+                    (i - first) / fade if first else 1,
+                    (last - i) / fade if last < n - 1 else 1,
+                )
+                if weight > 0:
+                    fixed[i] = (target, weight, i in direct)
+    return fixed
+
+
 def support_interval(track, fps, size, start, stop):
     first, a = track[0]
     last, b = track[-1]

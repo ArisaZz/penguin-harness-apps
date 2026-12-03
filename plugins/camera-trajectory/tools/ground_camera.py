@@ -6,6 +6,7 @@ from time import process_time
 
 import cv2
 import floor_lattice
+import ground_fusion
 import numpy as np
 from heading import CV_AXES, matrix_quaternion, rotation
 from world_motion import choose_motion, continuing_pose, overlap, relative_translation
@@ -55,12 +56,22 @@ class View:
     hip: np.ndarray | None
 
 
-def view(path, frame, k, size, height):
+def view(path, frame, k, size, height, conservative=False):
     image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
     if image is None:
         raise ValueError(f"Cannot read {path.name}")
     gray = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
     mask = np.full(gray.shape, 255, np.uint8)
+
+    def exclude_body(x, y, radius):
+        cv2.rectangle(
+            mask,
+            (round(x - 0.32 * radius), round(y - 0.62 * radius)),
+            (round(x + 0.32 * radius), round(y + 0.63 * radius)),
+            0,
+            -1,
+        )
+
     hip = None
     if frame["position"] is not None and frame["quaternion"] is not None:
         r = rotation(frame["quaternion"])
@@ -68,17 +79,21 @@ def view(path, frame, k, size, height):
         if center[2] > 0.1:
             x, y = center[:2] / center[2] * k.diagonal()[:2] + k[:2, 2]
             radius = k[1, 1] * height / center[2]
-            cv2.rectangle(
-                mask,
-                (round(x - 0.32 * radius), round(y - 0.62 * radius)),
-                (round(x + 0.32 * radius), round(y + 0.63 * radius)),
-                0,
-                -1,
-            )
+            if "torso_span_px" in frame:
+                # Mask the person's observed image size even when monocular
+                # depth is uncertain. Retain background features beside them.
+                image_height = frame["torso_span_px"] / 0.30 * size[1] / image.shape[0]
+                radius += frame["pelvis_ray_weight"] * (image_height - radius)
+            exclude_body(x, y, radius)
+            if conservative and "coarse_mask_center_cv" in frame:
+                coarse = np.asarray(frame["coarse_mask_center_cv"])
+                cx, cy = coarse[:2] / coarse[2] * k.diagonal()[:2] + k[:2, 2]
+                span = k[1, 1] * height / coarse[2]
+                exclude_body(cx, cy, span)
             if (
                 frame.get("observation") in ("observed", "recovered")
-                and frame.get("occlusion_bridged") is not True
-            ):
+                or frame.get("sole_search_hint")
+            ) and frame.get("occlusion_bridged") is not True:
                 hip = center
     # Spread corners spatially; a moving figure or one small textured object
     # should not outvote the entire scene when the projected subject mask is weak.
@@ -145,7 +160,7 @@ def fixed_background(reference, current):
     )
 
 
-def background_edges(paths, frames, k, height, fps):
+def background_edges(paths, frames, k, height, fps, conservative=False):
     h, w = cv2.imread(str(paths[0]), cv2.IMREAD_GRAYSCALE).shape
     ratio = min(1.0, 360 / max(w, h))
     size = max(16, round(w * ratio)), max(16, round(h * ratio))
@@ -156,7 +171,7 @@ def background_edges(paths, frames, k, height, fps):
     # A person at the edge can cover much of the first frame. Each candidate
     # must agree with every sampled frame, including the beginning and end.
     reference_ids = {keys[0], keys[len(keys) // 2], keys[-1]}
-    references = {i: view(paths[i], frames[i], k, size, height) for i in reference_ids}
+    references = {i: view(paths[i], frames[i], k, size, height, conservative) for i in reference_ids}
     fixed_refs = set(reference_ids)
     previous = None
     carry = np.empty((0, 2), np.float32)
@@ -165,7 +180,7 @@ def background_edges(paths, frames, k, height, fps):
     probe_at = 0
     for index in keys:
         current = references.get(index) or view(
-            paths[index], frames[index], k, size, height
+            paths[index], frames[index], k, size, height, conservative
         )
         fixed_refs = {i for i in fixed_refs if fixed_background(references[i], current)}
         motion = None
@@ -351,19 +366,37 @@ def interpolate(poses, n):
     return positions, quaternions
 
 
-def solve(paths, data, k):
+def solve(paths, data, k, *, fusion="off", load_model=None):
     start = process_time()
     frames = data["frames"]
     n = len(paths)
     fps = data["fps"]
-    keys, edges, charts, contacts, small_k, fixed = background_edges(
-        paths, frames, k, data["subject_height_m"], fps
-    )
-    scenes = scene_segments(keys, edges, small_k)
-    grids = chart_segments(charts)
-    span = lambda p: p[-1][0] - p[0][0]
-    scene = max(scenes, key=span, default=None)
-    grid = max(grids, key=span, default=None)
+
+    def span(poses):
+        return poses[-1][0] - poses[0][0]
+
+    def register(conservative):
+        keys, edges, charts, contacts, small_k, fixed = background_edges(
+            paths, frames, k, data["subject_height_m"], fps, conservative
+        )
+        scene = max(scene_segments(keys, edges, small_k), key=span, default=None)
+        grid = max(chart_segments(charts), key=span, default=None)
+        return keys, edges, charts, contacts, fixed, scene, grid
+
+    keys, edges, charts, contacts, fixed, scene, grid = register(False)
+    # When the narrow measured silhouette leaves a broken registration, verify
+    # the background outside both plausible body bounds. Only prefer a longer
+    # connected track, retaining the measured hips for all shoe searches.
+    if (
+        not fixed
+        and grid is None
+        and (scene is None or span(scene) < n - 1 - STRIDE)
+        and any("coarse_mask_center_cv" in f for f in frames)
+    ):
+        alternate = register(True)
+        other_scene = alternate[-2]
+        if other_scene and (scene is None or span(other_scene) > span(scene)):
+            keys, edges, charts, contacts, fixed, scene, grid = alternate
     use_grid = (
         grid is not None
         and span(grid) >= min(n - 1, max(STRIDE, round(0.5 * fps)))
@@ -394,6 +427,13 @@ def solve(paths, data, k):
         "camera_valid": [False] * n,
     }
     warnings = []
+    fused = {
+        "mode": fusion,
+        "background_frames": 0,
+        "ground_heading_frames": 0,
+        "ground_depth_frames": 0,
+        "latency_ms": 0.0,
+    }
     if usable:
         pair = contact_window(poses, contacts, fps) if use_grid else None
         first = poses[0][0]
@@ -442,6 +482,23 @@ def solve(paths, data, k):
             position = [fixed if p is not None else None for p in position]
             if model == "stationary":
                 quats = [quats[anchor] if q is not None else None for q in quats]
+        if fusion != "off":
+            begin = process_time()
+            ground_fusion.fill_foreground_headings(frames, quats)
+            fused["background_frames"] = ground_fusion.stabilize(frames, quats, fps)
+            if fusion == "ground" and pair:
+                fused.update(
+                    ground_fusion.refine_contacts(
+                        paths, frames, k, poses, contacts, pair, fps, STRIDE, load_model
+                    )
+                )
+            prior = None
+            for f in frames:
+                q = f["quaternion"]
+                if prior is not None and q is not None and np.dot(prior, q) < 0:
+                    q = f["quaternion"] = [-v for v in q]
+                prior = q
+            fused["latency_ms"] = 1000 * (process_time() - begin) / n
         if pair:
             subject = []
             for f, pos, q in zip(frames, position, quats):
@@ -475,6 +532,8 @@ def solve(paths, data, k):
             warnings.append("background_gaps")
     else:
         w["reason_codes"] = ["insufficient_static_features"]
+    if fusion != "off":
+        data["diagnostics"]["pelvis_scene_fusion"] = fused
     w["diagnostics"] = {
         "camera_state": w["motion_state"],
         "confidence": "general" if w["unit"] == "m" else "low",

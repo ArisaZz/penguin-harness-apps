@@ -8,6 +8,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from heading import CV_AXES, matrix_quaternion, rotation
+from human_heading import PairedTorso
 from subject_track import (
     Torso,
     associate,
@@ -16,10 +17,46 @@ from subject_track import (
     reconnect_track,
     recover,
     torso_flow,
+    verified_hip_track,
 )
 
 
 class CrossingTests(unittest.TestCase):
+    def test_consistent_hip_offset_uses_visible_pairs_and_preserves_missing_observations(
+        self,
+    ):
+        fps = 25
+        t = np.arange(100)
+        hips = np.column_stack((80 + 0.6 * t, 55 + 0.1 * t))
+        pixels = hips + [2, 31]
+        blocked = (t >= 43) & (t <= 51)
+
+        def measure(i):
+            self.assertFalse(blocked[i])
+            if i == 20:
+                return None
+            return PairedTorso(hips[i], 30, np.nan, None)
+
+        tracks = verified_hip_track(pixels, blocked, fps, measure, set(t))
+        for i in (0, 15, 20, 75, 99):
+            target, weight, direct = tracks[i]
+            np.testing.assert_allclose(target, [*hips[i], 30])
+            self.assertEqual(weight, 1)
+            self.assertEqual(direct, i != 20)
+        self.assertFalse(set(t[blocked]).intersection(tracks))
+        self.assertFalse(verified_hip_track(hips, blocked, fps, measure, set(t)))
+
+    def test_isolated_conflicting_hip_detections_do_not_relocate_root(self):
+        pixels = np.zeros((80, 2))
+
+        def measure(i):
+            sign = (-1) ** (i // 9)
+            return PairedTorso(np.array([sign * 30.0, 0.0]), 30, 0.0, None)
+
+        self.assertFalse(
+            verified_hip_track(pixels, np.zeros(80, bool), 25, measure, set())
+        )
+
     def test_displaced_hips_reproject_and_keep_a_real_turn_without_texture(self):
         k = np.array([[270, 0, 143], [0, 320, 107], [0, 0, 1.0]])
         frames, samples = [], []

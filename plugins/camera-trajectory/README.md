@@ -4,9 +4,13 @@
 
 Track a single Blender-rendered subject from video or from a PNG sequence with known intrinsics on a local CPU. The workbench also replays saved video and PNG jobs and exports their animation.
 
-## Standing-ground experiment (0.8.0)
+## Ground-assisted pelvis tracking (0.8.4)
 
-New jobs include the original pelvis-relative poses in `frames` and a scene camera path in `world`. A registered square floor and two visibly stationary soles establish a fixed origin at the midpoint of the first supported standing interval. Metric scale uses an anthropometric depth estimate. When this contact is unavailable, supported camera motion is reported in relative units from the first supported camera centre. Missing poses are null. The world Blender export uses the longest connected interval.
+During a side-follow shot, the solver compares the projected pelvis with hips detected in both the image and its mirror. A persistent offset triggers a position correction from visible hips. Repeated shoulder and hip observations can also restore the anatomical heading estimate. Interpolated hip positions are marked as predicted.
+
+When the full-image estimate misses a person crossing the frame, the solver checks movement against an aligned background and measures the shoulders and hips in the original and mirrored images. It requires a continuous subject track and labels poses between measurements as predicted. A torso heading also needs support at a separate instant. Missing headings follow the measured camera rotation and the nearest supported body orientations.
+
+New jobs open in the pelvis-relative view and export the per-frame poses in `frames`. Background rotation stabilizes the subject observations across frames. When a registered floor and two stationary soles establish metric scale, projected floor points guide a fresh torso measurement. The fitted hip and signed body heading refine the pelvis-relative poses. The scene trajectory remains available in `world`, with a relative scale when metric registration is unavailable. Run the same clip with `--fusion off`, `--fusion background` and `--fusion ground` to compare the stages. [Validation results](docs/standing-ground.zh.md)
 
 ## Install
 

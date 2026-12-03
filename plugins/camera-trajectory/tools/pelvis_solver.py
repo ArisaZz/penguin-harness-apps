@@ -14,15 +14,17 @@ from pathlib import Path
 from time import perf_counter, process_time
 
 import background_motion
-import ground_camera
 import body_evidence
 import cv2
 import edge_pass
+import ground_camera
+import ground_fusion
 import head_view
 import heading
 import human_heading
 import inclination
 import numpy as np
+import registered_subject
 import scene_vertical
 import stationary_root
 import subject_track
@@ -266,6 +268,105 @@ def track(images, raw, variant, progress=False):
                 elapsed,
                 decode,
             )
+        size = np.array([params["width"], params["height"]])
+        detail = None
+
+        def estimate_hip(image):
+            nonlocal detail
+            if detail is None:
+                detail = load_model("detail")
+            estimate = observe(image, k, detail, "detail")
+            if estimate is None:
+                return None
+            p, r, _ = estimate
+            ray = -heading.CV_AXES * (r.T @ p)
+            return ray[:2] / ray[2] * k.diagonal()[:2] + k[:2, 2]
+
+        elapsed = np.zeros(len(paths))
+        decode = np.zeros(len(paths))
+        moving = registered_subject.find_track(
+            paths,
+            k,
+            size,
+            params["fps"],
+            estimate_hip,
+            lambda: load_model("human-landmarks"),
+            elapsed,
+            decode,
+        )
+        if moving:
+            # A separately detected person has priority over an alternative moving region.
+            human_check = human_heading.HumanHeading(
+                load_model("person-detector"), load_model("human-landmarks")
+            )
+            checks = np.linspace(0, len(moving) - 1, 3).round().astype(int)
+            confirmed = 0
+            for j in checks:
+                i, subject = moving[j]
+                started_check = perf_counter()
+                image = cv2.imread(str(paths[i]))
+                decode[i] += perf_counter() - started_check
+                candidates = subject_track.candidates(image, k, human_check)
+                elapsed[i] += perf_counter() - started_check
+                distances = [
+                    np.linalg.norm(o.hip - subject.hip) / max(o.span, subject.span)
+                    for o in candidates
+                ]
+                if any(d > 1.5 for d in distances):
+                    moving = []
+                    break
+                if distances and min(distances) < 0.5:
+                    confirmed += 1
+            if confirmed >= 2:
+                # The standard tracker already locates the same person in wide views.
+                moving = []
+        if moving:
+            # A constant prior is needed if the hips track well but no heading
+            # is corroborated in time. Quaternion signs do not affect this mean.
+            raw_angles = np.stack(
+                [o.orientation for _, o in moving if o.orientation is not None]
+            )
+            initial = np.linalg.eigh(raw_angles.T @ raw_angles)[1][:, -1]
+            first = moving[0][1]
+            center = np.r_[(first.hip - k[:2, 2]) / k.diagonal()[:2], 1.0] * first.depth
+            position = -heading.rotation(initial) @ (heading.CV_AXES * center)
+            frames = [
+                {
+                    "frame": i,
+                    "t": i / params["fps"],
+                    "position": position.tolist(),
+                    "quaternion": initial.tolist(),
+                }
+                for i in range(len(paths))
+            ]
+            observed = registered_subject.refine(frames, moving, k, size, params["fps"])
+            diagnostics = {
+                "azimuth_support_source": "registered_foreground_torso_landmarks",
+                "subject_root_observations": observed,
+                "registered_foreground_observations": observed,
+                "anatomical_heading_observations": sum(
+                    f["anatomical_heading_observed"] for f in frames
+                ),
+                "background_coverage": 0.0,
+                "background_residual_px": None,
+            }
+            if progress:
+                print(
+                    'CAMERA_PROGRESS {"phase":"tracking","percent":100}',
+                    file=sys.stderr,
+                )
+            return trajectory_result(
+                frames,
+                params,
+                raw,
+                variant,
+                diagnostics,
+                observed,
+                started,
+                cpu,
+                elapsed,
+                decode,
+            )
     head_mode = variant in (
         "anatomical",
         "headvote",
@@ -295,7 +396,7 @@ def track(images, raw, variant, progress=False):
         "motion",
     )
     body_variant = "detail" if directional else variant
-    net = load_model(body_variant)
+    net = detail if variant == "anatomical" and detail is not None else load_model(body_variant)
     heading_net = load_model("heading-model") if directional else None
     parts_net = (
         load_model("parts-model")
@@ -313,6 +414,8 @@ def track(images, raw, variant, progress=False):
     anatomical_angles = np.full(len(paths), np.nan)
     hip_axes = np.full((len(paths), 3), np.nan) if variant == "anatomical" else None
     subject_samples = []
+    paired_torsos = {}
+    hip_track = {}
     search_targets = {}
     displaced_tracks = []
     head_support = np.zeros(len(paths))
@@ -595,11 +698,13 @@ def track(images, raw, variant, progress=False):
                 target, span = search_targets[i], None
                 if i in guided:
                     target, span = guided[i][:2], guided[i][2]
-                angle, axis = human.measure(image, k, target, i / params["fps"], span)
+                torso = human.paired_torso(image, k, target, i / params["fps"], span)
+                paired_torsos[i] = torso
                 elapsed[i] += perf_counter() - begin
-                anatomical_angles[i] = angle
-                if axis is not None:
-                    hip_axes[i] = axis
+                if torso is not None:
+                    anatomical_angles[i] = torso.angle
+                    if torso.axis is not None:
+                        hip_axes[i] = torso.axis
         head_support[protected] = 1
     body_consensus = False
     if variant == "anatomical":
@@ -624,6 +729,56 @@ def track(images, raw, variant, progress=False):
             mode=base_mode,
             head_support=head_support if variant == "anatomical" else None,
         )
+    if variant == "anatomical" and not displaced_tracks:
+        centers = np.stack(
+            [
+                -heading.CV_AXES * (heading.rotation(f["quaternion"]).T @ f["position"])
+                for f in frames
+            ]
+        )
+        blocked = hidden | (centers[:, 2] <= 0)
+        for start, stop in stationary.intervals:
+            blocked[start:stop] = True
+        pixels = (
+            centers[:, :2] / np.maximum(centers[:, 2:], 1e-6) * k.diagonal()[:2]
+            + k[:2, 2]
+        )
+        checker = None
+
+        def measure_pair(i):
+            nonlocal checker
+            if i not in paired_torsos:
+                begin = perf_counter()
+                if checker is None:
+                    checker = human_heading.HumanHeading(
+                        human.detector if human else load_model("person-detector"),
+                        human.pose if human else load_model("human-landmarks"),
+                    )
+                image = cv2.imread(str(paths[i]))
+                paired_torsos[i] = checker.paired_torso(
+                    image, k, pixels[i], i / params["fps"]
+                )
+                elapsed[i] += perf_counter() - begin
+            return paired_torsos[i]
+
+        hip_track = subject_track.verified_hip_track(
+            pixels, blocked, params["fps"], measure_pair, paired_torsos
+        )
+        corrected = np.zeros(len(frames), dtype=bool)
+        paired_angles = np.full(len(frames), np.nan)
+        for i, (_, weight, direct) in hip_track.items():
+            corrected[i] = weight == 1
+            if direct:
+                torso = paired_torsos[i]
+                anatomical_angles[i] = torso.angle
+                paired_angles[i] = torso.angle
+                if torso.axis is not None:
+                    hip_axes[i] = torso.axis
+        # Only release the heading guard where repeated, nearby facing samples
+        # corroborate the relocated hips. A visible pelvis alone supplies no yaw.
+        for lo, stop in ground_fusion.intervals(corrected):
+            _, support = head_view.fit_anatomy(paired_angles[lo:stop], params["fps"])
+            protected[lo:stop] &= support < 0.75
     if vertical:
         inclination.refine(
             frames,
@@ -717,6 +872,46 @@ def track(images, raw, variant, progress=False):
         stationary_root.hold_confirmed(
             frames, stationary.intervals, params["fps"], fixed_body
         )
+    for i, (target, weight, direct) in hip_track.items():
+        f = frames[i]
+        if f.get("occlusion_bridged") or f.get("stationary_root_weight"):
+            continue
+        r = heading.rotation(f["quaternion"])
+        center = -heading.CV_AXES * (r.T @ f["position"])
+        f["coarse_mask_center_cv"] = center.tolist()
+        optical_xy = (target[:2] - k[:2, 2]) / k.diagonal()[:2] * center[2]
+        center[:2] += weight * (optical_xy - center[:2])
+        f["position"] = (-r @ (heading.CV_AXES * center)).tolist()
+        f["pelvis_ray_weight"] = float(weight)
+        f["torso_span_px"] = float(target[2])
+        f["reprojection_px"] = None
+        if weight == 1:
+            f["subject_root_observed"] = direct
+            f["observation"] = "observed" if direct else "predicted"
+            f["occlusion_recovery"] = f["observation"]
+            root_samples += int(direct)
+    if variant == "anatomical":
+        for i, (f, obs) in enumerate(zip(frames, observations)):
+            if f["observation"] == "predicted" or f.get("subject_root_observed"):
+                continue
+            corroborated = np.isfinite(hip_axes[i, 0]) or np.isfinite(
+                anatomical_angles[i]
+            )
+            if not f.get("occlusion_bridged") and (
+                corroborated or visible_pelvis(f, obs)
+            ):
+                continue
+            # A coarse proposal can still seed an independent two-shoe search
+            # on a registered floor. It is never a measured pelvis position.
+            if not f.get("occlusion_bridged") and f.get("occlusion_recovery") not in (
+                "bridge",
+                "predicted",
+            ):
+                f["sole_search_hint"] = True
+            f["observation"] = "predicted"
+            if f.get("occlusion_recovery") in ("observed", "recovered"):
+                f["occlusion_recovery"] = "predicted"
+        observed = sum(f["observation"] != "predicted" for f in frames)
     if progress and variant == "anatomical":
         print('CAMERA_PROGRESS {"phase":"tracking","percent":100}', file=sys.stderr)
     diagnostics = {
@@ -729,6 +924,7 @@ def track(images, raw, variant, progress=False):
             {
                 "part_heading_enabled": bool(body_consensus),
                 "subject_root_observations": root_samples,
+                "registered_foreground_observations": 0,
                 "anatomical_heading_observations": int(
                     np.isfinite(anatomical_angles).sum()
                 ),
@@ -756,6 +952,21 @@ def track(images, raw, variant, progress=False):
         elapsed,
         decode,
     )
+
+
+def visible_pelvis(frame, observation):
+    if observation is None or observation.parts is None:
+        return False
+    evidence = observation.parts
+    if min(evidence.support[2], max(evidence.support[0], min(evidence.support[3:]))) < 0.55:
+        return False
+    # Check the hip heatmap against the final camera ray in normalized image units.
+    root = observation.optical_root
+    ray = body_evidence.crops_to_rays(
+        evidence.crop_xy, root, observation.optical_up, observation.crop_axes
+    )[2]
+    center = -heading.CV_AXES * (heading.rotation(frame["quaternion"]).T @ frame["position"])
+    return center[2] > 0 and np.linalg.norm(ray * center[2] - center[:2]) < 0.22
 
 
 def trajectory_result(
@@ -831,6 +1042,8 @@ def main():
         default="anatomical",
     )
     p.add_argument("--progress", action="store_true")
+    p.add_argument("--fusion", choices=("off", "background", "ground"),
+                   help="Scene constraints for camera-in-pelvis output (anatomical default: ground)")
     args = p.parse_args()
     start = perf_counter()
     result = track(
@@ -839,12 +1052,13 @@ def main():
         args.variant,
         args.progress,
     )
-    # The benchmark's original frames remain pelvis-relative. The scene track
-    # uses the same calibrated images and estimates motion independently.
     paths = ordered_pngs(args.images)
     _, k = calibration(result["intrinsics"])
-    result["world"] = ground_camera.solve(paths, result, k)
-    result["primary_output"] = "world" if result["world"]["status"] == "observable" else "subject_relative"
+    fusion = args.fusion or ("ground" if args.variant == "anatomical" else "off")
+    result["world"] = ground_camera.solve(paths, result, k, fusion=fusion, load_model=load_model)
+    for frame in result["frames"]:
+        frame.pop("coarse_mask_center_cv", None)
+    result["primary_output"] = "subject_relative"
     result["diagnostics"]["pelvis_latency_ms"] = result["diagnostics"]["latency_ms"]
     result["diagnostics"]["latency_ms"] += result["world"]["diagnostics"]["latency_ms"]
     result["diagnostics"]["wall_latency_ms"] = 1000 * (perf_counter() - start) / len(paths)

@@ -96,6 +96,8 @@ def verify(path):
     d = data["diagnostics"]
     summary = {**d, "frames":len(frames), "fps":fps,"intrinsics":data["intrinsics"],
                "duration_s":len(frames)/fps, "world_status":world_status, "world_unit":world.get("unit") if world else None}
+    if data.get("primary_output"):
+        summary["primary_output"] = data["primary_output"]
     return summary
 
 

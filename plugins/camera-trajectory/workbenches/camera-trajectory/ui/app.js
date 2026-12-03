@@ -849,6 +849,18 @@ function displayMetrics(job) {
       format(summary.background_residual_px, 2, "px"),
     ],
     [t("Subject coverage", "主体观测覆盖"), percent(summary.subject_coverage)],
+    ...(summary.pelvis_scene_fusion
+      ? [
+          [
+            t("Background rotation support", "背景转向参与帧数"),
+            `${summary.pelvis_scene_fusion.background_frames} / ${summary.frames}`,
+          ],
+          [
+            t("Floor-guided pelvis localization", "地面辅助骨盆定位帧数"),
+            `${summary.pelvis_scene_fusion.ground_depth_frames} / ${summary.frames}`,
+          ],
+        ]
+      : []),
     [
       t("Rotation jitter", "旋转高频能量"),
       format(summary.rotation_high_frequency_deg2, 3, "°²"),
@@ -1120,7 +1132,9 @@ function render() {
         worldUnavailable.textContent = worldData
           ? ""
           : unavailableWorld(result);
-        showCoordinates(Boolean(worldData));
+        showCoordinates(
+          Boolean(worldData) && result.primary_output !== "subject_relative",
+        );
         displayMetrics(job);
       })
       .catch(() => {

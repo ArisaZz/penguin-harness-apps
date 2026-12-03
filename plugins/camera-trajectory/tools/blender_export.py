@@ -287,7 +287,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--trajectory",type=Path,default=trajectory_path())
     p.add_argument("--blend",type=Path)
-    p.add_argument("--mode",choices=("world","subject"),default="world")
+    p.add_argument("--mode",choices=("world","subject"))
     p.add_argument("--proxy",choices=("none","human","motorcycle","aircraft","swing"))
     p.add_argument("--render-dir",type=Path)
     p.add_argument("--start",type=int)
@@ -297,6 +297,8 @@ def main():
     p.add_argument("--progress",action="store_true")
     args = p.parse_args(sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else [])
     payload = json.loads(args.trajectory.read_text())
+    if args.mode is None:
+        args.mode = "subject" if payload.get("primary_output") == "subject_relative" else "world"
     if bpy.app.background:
         bpy.ops.wm.read_factory_settings(use_empty=True)
     profile = args.proxy or ("none" if args.mode == "world" else "human")

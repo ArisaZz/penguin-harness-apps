@@ -56,8 +56,10 @@ type BlendStatus = "available" | "queued" | "failed" | "absent";
 const blendModes = ["world", "subject"] as const;
 type BlendMode = (typeof blendModes)[number];
 
-function readBlendMode(value: string | undefined) {
-  const mode = value ?? "world";
+function readBlendMode(value: string | undefined, summary?: Summary) {
+  const mode =
+    value ??
+    (summary?.primary_output === "subject_relative" ? "subject" : "world");
   return blendModes.find((candidate) => candidate === mode);
 }
 
@@ -67,6 +69,7 @@ function blendFile(mode: BlendMode) {
 
 interface Summary {
   frames: number;
+  primary_output?: "world" | "subject_relative";
   world_status?: "observable" | "unobservable";
   fps: number;
   duration_s: number;
@@ -899,7 +902,7 @@ export default {
             return { status: 202, body: answer };
           }
           if (artifact === "blend" && request.method === "POST") {
-            const mode = readBlendMode(request.query.mode);
+            const mode = readBlendMode(request.query.mode, job.summary);
             if (!mode)
               return { status: 400, body: { error: "invalid_blend_mode" } };
             if (!(await runtime.checkBlender()).version)
@@ -980,7 +983,7 @@ export default {
             );
           }
           if (artifact === "blend") {
-            const mode = readBlendMode(request.query.mode);
+            const mode = readBlendMode(request.query.mode, job.summary);
             if (mode && job.blends[mode] === "available")
               return sendFile(
                 path.join(dir, blendFile(mode)),
