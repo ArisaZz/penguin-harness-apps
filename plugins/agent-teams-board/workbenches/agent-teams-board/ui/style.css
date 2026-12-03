@@ -1,0 +1,294 @@
+:root {
+  --atb-line: color-mix(in srgb, currentColor 18%, transparent);
+  --atb-panel: color-mix(in srgb, currentColor 4%, transparent);
+}
+
+.atb-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 100vh;
+}
+
+.atb-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.atb-header img {
+  width: 28px;
+  height: 28px;
+}
+
+.atb-header h1 {
+  font-size: 1.15rem;
+  margin: 0;
+  margin-inline-end: auto;
+}
+
+.atb-launch {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.atb-launch input {
+  flex: 1 1 320px;
+}
+
+.atb-columns {
+  display: grid;
+  grid-template-columns: minmax(280px, 34%) 1fr;
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 860px) {
+  .atb-columns {
+    grid-template-columns: 1fr;
+  }
+}
+
+.atb-panel {
+  border: 1px solid var(--atb-line);
+  border-radius: 10px;
+  background: var(--atb-panel);
+  padding: 10px;
+  min-width: 0;
+}
+
+.atb-panel h2 {
+  font-size: 0.95rem;
+  margin: 0 0 8px;
+}
+
+.atb-teampick {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.atb-teampick select {
+  max-width: 100%;
+}
+
+/* --- feed --- */
+
+.atb-feed {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 70vh;
+  overflow: auto;
+}
+
+.atb-feed li {
+  border: 1px solid var(--atb-line);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 0.85rem;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.atb-feed .who {
+  font-weight: 600;
+  margin-inline-end: 6px;
+}
+
+.atb-feed .kind {
+  opacity: 0.75;
+  font-family: ui-monospace, monospace;
+  font-size: 0.78rem;
+}
+
+.atb-feed .when {
+  opacity: 0.6;
+  font-size: 0.75rem;
+  margin-inline-start: 6px;
+}
+
+.atb-feed .atb-captain .who {
+  text-decoration: underline dotted;
+}
+
+/* --- badges --- */
+
+.atb-badge {
+  display: inline-block;
+  border: 1px solid var(--atb-line);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.atb-badge.s-pending {
+  border-style: dashed;
+}
+.atb-badge.s-in_progress {
+  border-style: solid;
+}
+.atb-badge.s-waiting_on_dependencies {
+  border-style: double;
+}
+.atb-badge.s-completed {
+  border-style: solid;
+}
+.atb-badge.s-failed {
+  border-style: solid;
+}
+.atb-badge.s-claimed {
+  border-style: dashed;
+}
+
+/* --- dag --- */
+
+.atb-dag-wrap {
+  overflow: auto;
+  max-height: 76vh;
+}
+
+.atb-dag svg {
+  display: block;
+  min-width: 520px;
+}
+
+.atb-dag .node rect {
+  fill: var(--atb-panel);
+  stroke: var(--atb-line);
+  stroke-width: 1.5;
+  cursor: pointer;
+}
+
+.atb-dag .node.dim rect {
+  opacity: 0.35;
+}
+
+.atb-dag .node.dim text {
+  opacity: 0.4;
+}
+
+.atb-dag .node:focus rect,
+.atb-dag .node:hover rect {
+  stroke-width: 2.5;
+}
+
+.atb-dag .node.selected rect {
+  stroke-width: 3;
+}
+
+.atb-dag .edge {
+  stroke: var(--atb-line);
+  stroke-width: 1.5;
+  fill: none;
+}
+
+.atb-dag .edge.hot {
+  stroke-width: 2.5;
+}
+
+.atb-dag .edge-label {
+  font-size: 10px;
+  opacity: 0.7;
+}
+
+.atb-dag .node .st-pending {
+  stroke-dasharray: 4 3;
+}
+.atb-dag .node .st-waiting_on_dependencies {
+  stroke-dasharray: 2 2;
+}
+.atb-dag .node .st-completed {
+  stroke-dasharray: none;
+}
+
+/* --- members --- */
+
+.atb-members {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.85rem;
+}
+
+.atb-members li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.atb-members .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1px solid var(--atb-line);
+  align-self: center;
+}
+
+.atb-members .dot.working {
+  background: currentColor;
+}
+.atb-members .dot.failed {
+  background: #d64545;
+  border-color: #d64545;
+}
+.atb-members .dot.idle {
+  background: transparent;
+}
+
+.atb-meta {
+  font-size: 0.8rem;
+  opacity: 0.75;
+  word-break: break-all;
+}
+
+/* --- detail drawer --- */
+
+.atb-drawer {
+  border-top: 1px solid var(--atb-line);
+  margin-top: 10px;
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.atb-drawer h3 {
+  margin: 0;
+  font-size: 0.92rem;
+}
+
+.atb-drawer pre {
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--atb-line);
+  border-radius: 8px;
+  max-height: 40vh;
+  overflow: auto;
+  font-size: 0.78rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.atb-empty {
+  opacity: 0.75;
+  font-size: 0.88rem;
+}
+
+.atb-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}

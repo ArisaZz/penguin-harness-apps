@@ -1,0 +1,43 @@
+{
+  "name": "agent-teams-board-workbench",
+  "version": "0.1.0",
+  "type": "module",
+  "penguin": {
+    "version": "2026.11.30.1",
+    "appCenter": {
+      "show": true,
+      "title": "Agent Teams Board",
+      "titleZh": "任务树与依赖看板",
+      "icon": "ui/icon.svg"
+    },
+    "modules": [
+      {
+        "name": "Workbench",
+        "requires": {
+          "host": {
+            "iface": "@prismshadow/penguin-server#WorkbenchHost",
+            "from": "Host"
+          }
+        },
+        "provides": {
+          "main": "@prismshadow/penguin-server#WorkbenchMain"
+        },
+        "contributes": {
+          "WebModule.sessionTabs": [
+            {
+              "id": "agent-teams-board.main",
+              "key": "main",
+              "title": "Agent Teams Board",
+              "titleZh": "任务树与依赖看板",
+              "renderer": {
+                "iframe": {
+                  "src": "ui/index.html"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

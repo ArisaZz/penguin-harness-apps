@@ -1,0 +1,38 @@
+{
+  "name": "@penguinharness/agent-teams-board",
+  "version": "0.2.4",
+  "description": "Run four parallel repository reviews and a dependency-gated summary in PenguinHarness, with live activity and a task dependency board.",
+  "keywords": [
+    "penguin-plugin",
+    "workbench",
+    "agent-teams",
+    "task-board",
+    "dag"
+  ],
+  "license": "Apache-2.0",
+  "author": {
+    "name": "Prism-Shadow",
+    "url": "https://github.com/Prism-Shadow"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Prism-Shadow/penguin-harness-apps.git",
+    "directory": "plugins/agent-teams-board"
+  },
+  "scripts": {
+    "build": "penguin-gen-ifaces --project tsconfig.json --out ifaces.json"
+  },
+  "devDependencies": {
+    "@prismshadow/penguin-core": "^0.2.20",
+    "typescript": "^5.6.0"
+  },
+  "files": [
+    "icon.svg",
+    "src",
+    "workbenches",
+    "ifaces.json",
+    "LICENSE",
+    "README.md",
+    "README.zh.md"
+  ]
+}
