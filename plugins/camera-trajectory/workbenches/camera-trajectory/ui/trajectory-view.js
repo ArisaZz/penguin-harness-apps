@@ -152,7 +152,7 @@ function grid(ctx, project, view, frames, width, height, data) {
     ctx.fillText(
       data?.isWorld
         ? t("World motion is unavailable", "本段世界路径不可解")
-        : t("Track a clip to see its path", "反求片段后显示轨迹"),
+        : t("Select a saved trajectory", "选择历史任务查看轨迹"),
       width / 2,
       28,
     );

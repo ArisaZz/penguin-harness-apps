@@ -23,14 +23,10 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run build:desks
       - run: npm test
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Camera example without model configuration in Chromium
+      - name: Camera trajectory history and downloads in Chromium
         run: |
-          python -m pip install -r plugins/camera-trajectory/tools/requirements.txt
           npx playwright-core install --with-deps chromium
-          PENGUIN_CAMERA_PYTHON="$(command -v python)" npm run test:camera-browser
+          npm run test:camera-browser
       - name: Verify reproducible packages and published npm digests
         run: npm run release:check -- --registry --out "$RUNNER_TEMP/release"
       - name: Check packages against published GitHub release catalogs

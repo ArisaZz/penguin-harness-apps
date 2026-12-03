@@ -202,7 +202,13 @@ it("combines evidenced components in order and explains discarded regressions", 
       }
     } else if (point.kind === "world") {
       const w = checks.world;
-      expect(point).toMatchObject(w);
+      // The frozen fixture records the report's path at evaluation time.
+      const evidence = w.evidence.replace(
+        "docs/",
+        "docs/archive/legacy-solver/",
+      );
+      expect(point).toMatchObject({ ...w, evidence });
+      expect(existsSync(local(`../${evidence}`))).toBe(true);
       measured.W =
         w.output && w.confidence_levels && w.film_comparison
           ? 1

@@ -1,4 +1,4 @@
-import { button, field, hint, node, t } from "./desk-kit.js";
+import { button, confirmAction, field, hint, node, t } from "./desk-kit.js";
 import { evolutionPanel } from "./evolution.js";
 import { trajectoryView } from "./trajectory-view.js";
 import {
@@ -12,6 +12,7 @@ document.title = title;
 
 const phases = {
   queued: t("Queued", "排队中"),
+  decoding: t("Decoding video", "正在提取视频帧"),
   tracking: t("Tracking on CPU", "正在用 CPU 反求"),
   checking: t("Checking trajectory", "正在校验轨迹"),
   exporting: t("Building Blender file", "正在生成 Blender 文件"),
@@ -20,60 +21,73 @@ const phases = {
   failed: t("Failed", "失败"),
 };
 const errors = {
-  job_cancelled: t(
-    "The job was cancelled. Select or upload a clip to start again.",
-    "任务已取消。可重新选择或上传片段再试。",
-  ),
+  job_cancelled: t("The job was cancelled.", "任务已取消。"),
   cannot_cancel: t("The job has already ended.", "任务已结束。"),
-  example_missing: t(
-    "The built-in clip could not load. Choose a local video or try again.",
-    "内置片段加载失败。可以重试或选择本地视频。",
+  invalid_intrinsics: t("Check the intrinsics JSON.", "请检查内参 JSON。"),
+  invalid_video_size: t(
+    "Choose a video up to 1 GiB.",
+    "请选择不超过 1 GiB 的视频。",
+  ),
+  unsupported_video: t(
+    "Choose an MP4, MOV or WebM file.",
+    "请选择 MP4、MOV 或 WebM 视频。",
+  ),
+  video_intrinsics_size: t(
+    "Use intrinsics for the displayed video dimensions.",
+    "内参宽高须与视频正向显示时的原始尺寸一致。",
+  ),
+  video_too_long: t(
+    "Choose a shot of up to 120 seconds.",
+    "请选择不超过 120 秒的单镜头片段。",
+  ),
+  video_too_short: t(
+    "The video must yield at least two frames at 25 fps.",
+    "视频在 25 fps 下至少需有两帧。",
+  ),
+  video_decoder_missing: t(
+    "Install FFmpeg and ffprobe on the server.",
+    "请在服务器安装 FFmpeg 和 ffprobe。",
+  ),
+  video_decode_failed: t(
+    "Unable to decode this video.",
+    "视频解码失败，请检查视频文件。",
+  ),
+  video_stream_missing: t("No video stream was found.", "文件中没有视频画面。"),
+  unsupported_video_dimensions: t(
+    "Unsupported video dimensions.",
+    "此视频的画面尺寸不受支持。",
+  ),
+  unsupported_video_rotation: t(
+    "Export the video upright.",
+    "请先将视频导出为正向画面。",
+  ),
+  sequence_too_large: t(
+    "The extracted frames exceed 1 GiB. Use a shorter shot.",
+    "解码后的帧超过 1 GiB，请缩短片段。",
+  ),
+  invalid_sequence: t(
+    "Check frame count and intrinsics JSON.",
+    "请检查帧数和内参 JSON。",
+  ),
+  invalid_png: t(
+    "PNG dimensions must match the intrinsics.",
+    "PNG 尺寸须与内参一致。",
+  ),
+  queue_full: t(
+    "The queue is full. Retry after a job finishes.",
+    "任务队列已满，请稍后重试。",
   ),
   network: t(
     "The workbench connection was interrupted. Check the server and retry.",
     "工作台连接中断。请检查服务端后重试。",
   ),
-  select_video: t("Choose a video first.", "请先选择一段视频。"),
-  file_too_large: t("The upload limit is 48 MiB.", "上传上限为 48 MiB。"),
-  unsupported_container: t(
-    "Choose an MP4, MOV, or WebM video.",
-    "请选择 MP4、MOV 或 WebM 视频。",
-  ),
-  invalid_sequence: t(
-    "Choose 2–3,000 PNG frames and a valid intrinsics.json.",
-    "请选择 2–3,000 张 PNG 和有效的 intrinsics.json。",
-  ),
-  invalid_png: t(
-    "A PNG frame does not match the dimensions in intrinsics.json.",
-    "有一帧 PNG 与 intrinsics.json 的尺寸不符。",
-  ),
-  sequence_too_large: t(
-    "The PNG sequence limit is 1 GiB.",
-    "PNG 序列总上限为 1 GiB。",
-  ),
-  invalid_height: t(
-    "Enter a height between 0.5 and 2.5 m.",
-    "请输入 0.5–2.5 米的主体身高。",
-  ),
-  invalid_focal: t(
-    "Enter a 35 mm equivalent focal length from 8 to 250 mm, or leave it blank.",
-    "请输入 8–250 mm 的 35 mm 等效焦距，或留空自动估计。",
-  ),
-  clip_too_long: t(
-    "Please use a clip of up to 3,000 frames.",
-    "请使用不超过 3,000 帧的片段。",
-  ),
   executable_missing: t(
-    "Check the server’s Python or Blender path.",
-    "请检查服务端的 Python 或 Blender 路径。",
+    "Check the Blender executable on the server.",
+    "请检查服务端的 Blender 路径。",
   ),
   interrupted: t(
-    "The workbench restarted. Upload the clip again to retry.",
-    "工作台已重启。重新上传可再试一次。",
-  ),
-  queue_full: t(
-    "The local worker is busy. Try when a job has finished.",
-    "本地队列已满。已有任务完成后可再上传。",
+    "The task was interrupted by a workbench restart.",
+    "工作台重启时任务已中断。",
   ),
   job_busy: t("Wait for this job to finish.", "请等待此任务完成。"),
   trajectory_missing: t(
@@ -89,10 +103,6 @@ const errors = {
     "The Blender file was not created.",
     "未找到有效的 Blender 文件。",
   ),
-  environment_unavailable: t(
-    "Use a workbench installed from the plugin library.",
-    "请从插件库安装工作台以使用一键准备。",
-  ),
 };
 
 let jobs = [];
@@ -104,139 +114,20 @@ let pelvisData = null;
 let displayed = null;
 let loaded = null;
 let requestVersion = 0;
-let maxUpload = 48 * 1024 * 1024;
-let busy = false;
 let historyRevision = "";
+let deleting = null;
 let metricsRevision = "";
 let runtime = null;
 let checkingEnvironment = false;
-let environmentPoll;
 let previewIndex = -1;
 let sequencePlayback;
+let nativeFailed = false;
 
-const file = node("input", {
-  type: "file",
-  name: "movie",
-  accept: "video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm",
-});
-const sourceType = node(
-  "select",
-  { name: "source" },
-  node("option", { value: "video" }, t("Video", "视频")),
-  node(
-    "option",
-    { value: "png" },
-    t("PNG sequence + intrinsics", "PNG 序列 + 内参"),
-  ),
-);
-const sequence = node("input", {
-  type: "file",
-  name: "sequence",
-  accept: ".png,image/png",
-  multiple: true,
-});
-const calibration = node("input", {
-  type: "file",
-  name: "intrinsics",
-  accept: ".json,application/json",
-});
-const variant = node(
-  "select",
-  { name: "variant" },
-  node(
-    "option",
-    { value: "views-review" },
-    t("Calibrated · Dynamic rotation", "标定 · 动态朝向"),
-  ),
-  node(
-    "option",
-    { value: "views-metric" },
-    t("Calibrated · Legacy comparison", "标定 · 历史对照"),
-  ),
-  node("option", { value: "movie" }, t("Movie tracking", "电影跟踪")),
-);
-const videoField = field(t("Video file", "视频文件"), file);
-const focal = node("input", {
-  type: "number",
-  name: "focalMm",
-  min: "8",
-  max: "250",
-  step: "any",
-  placeholder: t("Automatic", "自动估计"),
-  title: t(
-    "Use the recorded 35 mm equivalent focal length for this framing.",
-    "填写当前画幅对应的 35 mm 等效焦距。",
-  ),
-});
-const focalField = field(
-  t("35 mm equivalent focal length (optional)", "35 mm 等效焦距（可选，mm）"),
-  focal,
-);
-const sourceHint = hint("");
-const fileInfo = node("p", { className: "camera-file-info", role: "status" });
-const pngFields = node(
-  "div",
-  { hidden: true },
-  field(
-    t("PNG frames (sorted by filename)", "PNG 帧（按文件名排序）"),
-    sequence,
-  ),
-  field("intrinsics.json", calibration),
-  field(t("Tracking mode", "跟踪分支"), variant),
-);
-function changeSource() {
-  const png = sourceType.value === "png";
-  videoField.hidden = png;
-  focalField.hidden = png;
-  focal.disabled = png;
-  pngFields.hidden = !png;
-  if (height.value === (png ? "1.74" : "1.65"))
-    height.value = png ? "1.65" : "1.74";
-  sourceHint.textContent = png
-    ? t(
-        "Formal input · Original frames and lens calibration give the most reliable metric scale.",
-        "正式入口 · 原始帧加实测内参，适合需要米制精度的镜头。",
-      )
-    : t(
-        "Convenience input · Open a video directly. Lens calibration is estimated, so scale can vary.",
-        "便捷入口 · 直接使用视频，内参自动估计，米制尺度可能有偏差。",
-      );
-  void updateFileInfo();
-}
-sourceType.addEventListener("change", changeSource);
-const height = node("input", {
-  type: "number",
-  name: "height",
-  step: ".01",
-  min: ".5",
-  max: "2.5",
-  value: "1.74",
-});
-const blend = node("input", { type: "checkbox", name: "blend" });
 const exportModes = {
   world: t("World", "世界系"),
   subject: t("Relative to subject", "相机相对人物"),
 };
-const blendMode = node(
-  "select",
-  { name: "blendMode" },
-  ...Object.entries(exportModes).map(([value, label]) =>
-    node("option", { value }, label),
-  ),
-);
-const blendModeField = field(
-  t("Blender export mode", "Blender 导出模式"),
-  blendMode,
-);
-blend.addEventListener("change", syncUploadControls);
-const submit = node(
-  "button",
-  { className: "wb-primary", type: "submit", value: "local" },
-  t("Track video", "反求轨迹"),
-);
 const status = node("p", { className: "camera-status", role: "status" });
-const repair = button("", () => {});
-repair.hidden = true;
 const progressPanel = node("div", {
   className: "camera-job-progress",
   hidden: true,
@@ -265,41 +156,81 @@ const sequencePreview = node("img", {
   alt: t("Source sequence frame", "原始序列帧"),
 });
 const sequenceSeek = node("input", {
-  hidden: true,
   type: "range",
   min: "0",
   max: "0",
   value: "0",
-  "aria-label": t("Sequence frame", "序列帧"),
 });
-sequenceSeek.addEventListener("input", draw);
-const example = button(
-  t("Try the sample clip", "用示例片段试试"),
-  loadExample,
-  true,
+sequenceSeek.setAttribute("aria-label", t("Sequence frame", "序列帧"));
+sequenceSeek.addEventListener("input", requestSequenceFrame);
+const sequenceToggle = button(t("Play", "播放"), toggleSequence);
+const sequenceControls = node(
+  "div",
+  { className: "camera-sequence-controls", hidden: true },
+  sequenceToggle,
+  sequenceSeek,
 );
+const previewNotice = node("p", {
+  className: "hint camera-preview-notice",
+  role: "status",
+  hidden: true,
+});
+sequencePreview.addEventListener("load", () => {
+  if (
+    sequenceControls.hidden ||
+    !sequencePreview.currentSrc ||
+    sequencePreview.currentSrc !== sequencePreview.src
+  )
+    return;
+  previewIndex = Number(
+    new URL(sequencePreview.currentSrc).searchParams.get("index"),
+  );
+  previewNotice.hidden = !nativeFailed;
+  if (nativeFailed)
+    previewNotice.textContent = t(
+      "Using decoded frames for playback.",
+      "正在使用已解码的序列帧回放。",
+    );
+  draw();
+});
+sequencePreview.addEventListener("error", () => {
+  if (sequenceControls.hidden || !sequencePreview.getAttribute("src")) return;
+  stopSequence();
+  previewNotice.hidden = false;
+  previewNotice.textContent = t(
+    "This frame could not be loaded.",
+    "这帧画面未能加载。",
+  );
+});
+player.addEventListener("error", () => {
+  if (
+    !player.error ||
+    !displayed ||
+    player.getAttribute("src") !== "../api/jobs/" + displayed + "/video"
+  )
+    return;
+  nativeFailed = true;
+  render();
+});
 const empty = node(
   "div",
   { className: "camera-empty" },
-  node("strong", {}, t("See how the camera moved", "看看镜头是怎么移动的")),
-  node(
-    "p",
-    {},
-    t(
-      "Try a short synthetic orbit, or choose your own clip below.",
-      "从一段合成环绕镜头开始，也可以在下方选择自己的片段。",
-    ),
-  ),
-  example,
+  t("No saved trajectory selected.", "尚未选择历史轨迹。"),
 );
 const filename = node("strong");
 const timecode = node("small");
 const history = node("ul", { className: "camera-history" });
+const historyNotice = node("p", {
+  className: "camera-history-notice",
+  role: "status",
+  hidden: true,
+});
 const metrics = node("dl", { className: "camera-metrics" });
 const quality = node("p", { className: "hint" });
 const actions = node("div", { className: "camera-actions" });
 const perspective = trajectoryView(seekFrame);
 const plan = node("canvas", { className: "camera-plot", hidden: true });
+const pathHeading = node("h2");
 const coordinateHelp = node("p", { className: "hint camera-coordinate-help" });
 const selectWorld = button(t("World", "世界系"), () => showCoordinates(true));
 const selectPelvis = button(exportModes.subject, () => showCoordinates(false));
@@ -330,6 +261,9 @@ const worldLegend = node(
 );
 function showCoordinates(world) {
   worldMode = world;
+  pathHeading.textContent = world
+    ? t("Camera path in the scene", "相机在场景中的轨迹")
+    : t("Camera path relative to the pelvis", "相机相对骨盆的轨迹");
   selectWorld.setAttribute("aria-pressed", String(world));
   selectPelvis.setAttribute("aria-pressed", String(!world));
   worldLegend.hidden = !world || !worldData?.hasSubject;
@@ -365,8 +299,8 @@ function showCoordinates(world) {
         "世界系 · 以背景为参考，同时显示机位与人物运动。",
       )
     : t(
-        "Relative to subject · For task evaluation or retargeting to a virtual subject. The pelvis is the origin of each pose.",
-        "相机相对人物 · 用于按任务口径验收或虚拟人物重拍。每帧以人物骨盆为原点。",
+        "This view holds the pelvis fixed. When the subject turns, even a stationary camera can trace an arc here.",
+        "回放中人物骨盆固定。人物转身时，即使摄影机架在原地，图中的机位也会绕着人物移动。",
       );
   angleKey.textContent = world
     ? t("Camera elevation angle from start", "机位相对首帧的仰角")
@@ -428,43 +362,6 @@ curves.setAttribute(
 );
 player.hidden = true;
 
-const upload = node(
-  "form",
-  { className: "camera-upload" },
-  field(t("Input", "输入格式"), sourceType),
-  sourceHint,
-  node(
-    "div",
-    { className: "camera-drop" },
-    hint(
-      t(
-        "Drop a video or PNG frames with intrinsics here",
-        "可拖入视频，或同时拖入 PNG 帧和内参文件",
-      ),
-    ),
-    videoField,
-    focalField,
-    pngFields,
-    fileInfo,
-  ),
-  field(t("Subject height (m)", "主体身高（米）"), height),
-  node(
-    "label",
-    { className: "option" },
-    blend,
-    node("span", {}, t("Build .blend", "生成 .blend")),
-  ),
-  blendModeField,
-  submit,
-);
-file.title = t(
-  "Choose a video, or drop it into the upload area",
-  "选择视频，或将视频拖到上传框",
-);
-height.title = t(
-  "Use the actual height to set metric scale",
-  "填写实际身高，用于估算米制尺度",
-);
 showTop.title = t("Switch to the overhead path", "从上方查看轨迹");
 show3d.title = t(
   "Inspect position and camera orientation in 3D",
@@ -488,76 +385,147 @@ const checkEnvironment = button(
   t("Check again", "重新检查"),
   () => void refreshEnvironment(),
 );
-const prepareEnvironment = button(
-  t("Set up environment", "一键准备环境"),
-  () => void startEnvironmentSetup(),
-  true,
-);
-prepareEnvironment.hidden = true;
 const environmentCard = card(
-  t("Environment check", "环境自检"),
-  environmentChecks,
-  environmentStatus,
-  hint(
-    t(
-      "Set up once. Internet is used only to install Python dependencies. Local tracking runs offline.",
-      "这一步只做一次，只在装依赖时联网。本地反求可离线运行。",
-    ),
-  ),
+  t("Blender export", "Blender 导出"),
   node(
     "div",
-    { className: "camera-actions" },
+    { className: "camera-card-body" },
+    environmentChecks,
+    environmentStatus,
     checkEnvironment,
-    prepareEnvironment,
   ),
 );
 
-const guideKey = "camera-trajectory.guide.dismissed";
-let guideDismissed = false;
-try {
-  guideDismissed = localStorage.getItem(guideKey) === "1";
-} catch {
-  /* Sandboxed storage. */
-}
-const guide = node(
-  "aside",
-  { className: "camera-guide", hidden: guideDismissed },
-  node(
-    "ol",
-    {},
-    node(
-      "li",
-      {},
-      node("strong", {}, t("Upload", "上传")),
-      t("Use a video or a calibrated sequence.", "选视频或带内参的 PNG 序列。"),
-    ),
-    node(
-      "li",
-      {},
-      node("strong", {}, t("Track", "反求")),
-      t(
-        "Enter the subject’s height and select Track.",
-        "填写人物身高，点击「反求轨迹」。",
-      ),
-    ),
-    node(
-      "li",
-      {},
-      node("strong", {}, t("Preview and export", "预览／导出")),
-      t(
-        "Check the synchronized view and download the result.",
-        "检查联动视图并下载轨迹。",
-      ),
-    ),
+const pngInput = node("input", {
+  type: "file",
+  accept: "image/png,.png",
+  multiple: true,
+});
+const intrinsicsInput = node("input", {
+  type: "file",
+  accept: ".json,application/json",
+});
+const uploadStatus = node("p", { className: "hint", role: "status" });
+const sourceInput = node(
+  "select",
+  {},
+  node("option", { value: "video" }, t("Video", "视频")),
+  node("option", { value: "png" }, t("PNG sequence", "PNG 序列")),
+);
+const videoInput = node("input", {
+  type: "file",
+  accept: ".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm",
+});
+const videoField = field(t("Video file", "视频文件"), videoInput);
+const pngField = field(t("PNG frames", "PNG 序列帧"), pngInput);
+pngField.hidden = true;
+const videoHint = hint(
+  t(
+    "MP4, MOV or WebM · One shot up to 120 s. For better accuracy, add camera intrinsics. Without them the solver assumes a 60° field of view along the longer edge.",
+    "MP4、MOV 或 WebM，单镜头最长 120 秒。可选填相机内参以提高精度；仅上传视频时，按画面长边 60° 视角估算。",
   ),
-  button(t("Dismiss guide", "关闭引导"), () => {
-    guide.hidden = true;
-    try {
-      localStorage.setItem(guideKey, "1");
-    } catch {
-      /* Sandboxed storage. */
+);
+sourceInput.addEventListener("change", () => {
+  const video = sourceInput.value === "video";
+  videoField.hidden = videoHint.hidden = !video;
+  pngField.hidden = video;
+  uploadStatus.textContent = "";
+});
+const submitSequence = button(t("Track camera", "反求轨迹"), async () => {
+  const video = sourceInput.value === "video";
+  const file = videoInput.files[0];
+  const frames = Array.from(pngInput.files).sort(
+    (a, b) =>
+      a.name.localeCompare(b.name, "en", { numeric: true }) ||
+      a.name.localeCompare(b.name, "en"),
+  );
+  const k = intrinsicsInput.files[0];
+  if (video && !file) {
+    uploadStatus.textContent = errors.unsupported_video;
+    return;
+  }
+  if (!video && (frames.length < 2 || !k)) {
+    uploadStatus.textContent = t(
+      "Select at least two PNGs and the intrinsics JSON.",
+      "请选择至少两帧 PNG 和内参 JSON。",
+    );
+    return;
+  }
+  submitSequence.disabled = sourceInput.disabled = true;
+  let endpoint;
+  try {
+    const base = video ? "videos" : "sequences";
+    const query = new URLSearchParams(
+      video
+        ? { size: String(file.size), name: file.name }
+        : { count: String(frames.length), name: frames[0].name },
+    );
+    if (k) query.set("calibrated", "1");
+    const calibration = k
+      ? JSON.stringify(JSON.parse(await k.text()))
+      : undefined;
+    if (k && (!calibration || calibration === "null"))
+      throw new Error("invalid_intrinsics");
+    const { id } = await api(base + "?" + query, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: calibration,
+    });
+    endpoint = base + "/" + id;
+    if (video) {
+      const chunk = 4 * 1024 * 1024;
+      for (let offset = 0; offset < file.size; offset += chunk) {
+        uploadStatus.textContent =
+          t("Uploading video", "正在上传视频") +
+          " " +
+          Math.floor((100 * offset) / file.size) +
+          "%";
+        await api(endpoint + "/" + offset, {
+          method: "PUT",
+          headers: { "content-type": "application/octet-stream" },
+          body: file.slice(offset, offset + chunk),
+        });
+      }
+    } else {
+      for (const [i, frame] of frames.entries()) {
+        uploadStatus.textContent =
+          t("Uploading", "正在上传") + " " + (i + 1) + "/" + frames.length;
+        await api(endpoint + "/" + i, {
+          method: "PUT",
+          headers: { "content-type": "image/png" },
+          body: frame,
+        });
+      }
     }
-  }),
+    const job = await api(endpoint, { method: "POST" });
+    endpoint = undefined;
+    selected = job.id;
+    uploadStatus.textContent = "";
+    await refresh();
+  } catch (error) {
+    if (endpoint)
+      await api(endpoint, { method: "DELETE" }).catch(() => undefined);
+    uploadStatus.textContent =
+      error instanceof SyntaxError
+        ? errors.invalid_intrinsics
+        : (errors[error.message] ?? error.message);
+  } finally {
+    submitSequence.disabled = sourceInput.disabled = false;
+  }
+});
+const sequenceCard = card(
+  t("New tracking job", "新建轨迹反求任务"),
+  node(
+    "div",
+    { className: "camera-card-body camera-form" },
+    field(t("Input type", "输入类型"), sourceInput),
+    videoField,
+    pngField,
+    field(t("Camera intrinsics JSON", "相机内参 JSON"), intrinsicsInput),
+    videoHint,
+    submitSequence,
+    uploadStatus,
+  ),
 );
 
 document.body.append(
@@ -574,25 +542,26 @@ document.body.append(
         node("h1", {}, title),
         hint(
           t(
-            "Three steps: Upload → Track → Preview or export",
-            "三步走：上传 → 反求 → 预览／导出",
+            "Track a camera from a video or PNG sequence.",
+            "从视频或 PNG 序列反求机位。",
           ),
         ),
       ),
-      button(t("Quick guide", "操作引导"), () => {
-        guide.hidden = false;
-      }),
     ),
-    guide,
     node(
       "div",
       { className: "content camera-grid" },
       node(
-        "div",
-        { className: "camera-left" },
+        "section",
+        { className: "camera-card camera-preview-card" },
         node(
-          "section",
-          { className: "camera-card" },
+          "div",
+          { className: "camera-panel-heading" },
+          node("h2", {}, t("Source preview", "素材预览")),
+        ),
+        node(
+          "div",
+          { className: "camera-panel-body" },
           node(
             "div",
             { className: "camera-player" },
@@ -600,30 +569,25 @@ document.body.append(
             player,
             sequencePreview,
           ),
-          sequenceSeek,
+          sequenceControls,
           node(
             "div",
             { className: "camera-caption", hidden: true },
             filename,
             timecode,
           ),
+          previewNotice,
+          curves,
+          node("div", { className: "camera-plot-key" }, angleKey, distanceKey),
         ),
-        card(
-          t("Analyze a clip", "分析片段"),
-          upload,
-          status,
-          repair,
-          progressPanel,
-          cancelJob,
-        ),
-        environmentCard,
-        card(t("History", "历史任务"), history),
       ),
       node(
-        "div",
-        { className: "camera-right" },
-        card(
-          t("Camera path", "相机轨迹"),
+        "section",
+        { className: "camera-card camera-path-card" },
+        node(
+          "div",
+          { className: "camera-panel-heading" },
+          pathHeading,
           node(
             "div",
             { className: "camera-view-switch" },
@@ -640,19 +604,31 @@ document.body.append(
               showTop,
             ),
           ),
-          coordinateHelp,
-          worldUnavailable,
-          legend,
+        ),
+        node(
+          "div",
+          { className: "camera-panel-body" },
           perspective.element,
           plan,
+          coordinateHelp,
+          worldUnavailable,
           worldPathKey,
           worldTravel,
-          curves,
-          node("div", { className: "camera-plot-key" }, angleKey, distanceKey),
+          legend,
           worldCheck.element,
         ),
-        card(t("Checks and export", "自检与导出"), metrics, quality, actions),
       ),
+      card(
+        t("History", "历史任务"),
+        history,
+        historyNotice,
+        status,
+        progressPanel,
+        cancelJob,
+      ),
+      card(t("Checks and export", "自检与导出"), metrics, quality, actions),
+      sequenceCard,
+      environmentCard,
     ),
     evolutionPanel(),
   ),
@@ -663,451 +639,131 @@ const caption = document.querySelector(".camera-caption");
 async function api(route, options) {
   const response = await fetch("../api/" + route, options);
   const result = await response.json().catch(() => null);
-  if (!response.ok)
-    throw new Error(
-      result?.error ?? (response.status === 413 ? "file_too_large" : "network"),
-    );
+  if (!response.ok) throw new Error(result?.error ?? "network");
   return result;
 }
 
 function message(value, error = false, details = null) {
-  const environmentNeeded =
-    error &&
-    /executable_missing|ModuleNotFoundError|opencv_version|environment_/.test(
-      value,
-    );
   const current = details ? failureText(details) : (errors[value] ?? value);
   if (status.textContent !== (current ?? ""))
     status.textContent = current ?? "";
   status.title = error ? String(value ?? "") : "";
   status.classList.toggle("error", error);
-  repair.hidden = !error || value === "queue_full" || value === "cannot_cancel";
-  repair.textContent = environmentNeeded
-    ? t("Open environment check", "前往环境自检")
-    : t("Back to input", "返回输入");
-  repair.onclick = () => {
-    const target = environmentNeeded ? environmentCard : upload;
-    target.scrollIntoView({ block: "nearest" });
-    (environmentNeeded ? checkEnvironment : sourceType).focus({
-      preventScroll: true,
-    });
-    if (environmentNeeded) void refreshEnvironment();
-  };
 }
 
-const stageNames = {
-  decode: t("Decode", "解码"),
-  foreground: t("Foreground", "前景"),
-  geometry: t("Geometry", "几何"),
-  temporal: t("Temporal fit", "时序"),
-  export: t("Export", "导出"),
-};
-let stageRevision = "";
 function renderProgress(job) {
+  const solving =
+    job?.status === "tracking" ||
+    job?.status === "decoding" ||
+    job?.status === "queued" ||
+    job?.status === "checking";
   const running =
-    job &&
-    (job.canCancel ||
-      ["queued", "tracking", "checking", "exporting"].includes(job.status) ||
-      Object.values(job.blends ?? {}).includes("queued"));
+    solving || Object.values(job?.blends ?? {}).includes("queued");
   progressPanel.hidden = !running;
   cancelJob.hidden = !job?.canCancel;
   if (!running) return;
-  const stages = !Object.values(job.blends ?? {}).some(
-    (state) => state !== "absent",
-  )
-    ? Object.keys(stageNames).slice(0, 4)
-    : Object.keys(stageNames);
-  const key = JSON.stringify([job.id, job.status, job.progress, stages]);
-  if (stageRevision === key) return;
-  stageRevision = key;
+  const value = solving ? job.progress?.tracking : job.progress?.export;
+  const label = solving
+    ? phases[job.status]
+    : t("Blender export", "Blender 导出");
+  const bar = node("progress", { max: 100, "aria-label": label });
+  if (value != null) bar.value = value;
   progressPanel.replaceChildren(
-    ...stages.map((stage) => {
-      const value = job.progress?.[stage];
-      const bar = node("progress", { max: 100 });
-      bar.setAttribute("aria-label", stageNames[stage]);
-      if (value !== null) bar.value = value ?? 0;
-      return node(
-        "div",
-        { className: "camera-progress-row" },
-        node("span", {}, stageNames[stage]),
-        bar,
-        node("span", {}, value == null ? "—" : `${value}%`),
-      );
-    }),
-  );
-}
-
-let fileRevision = 0;
-const sizeLabel = (bytes) => `${(bytes / 1048576).toFixed(2)} MiB`;
-function pickFiles(input, list) {
-  const transfer = new DataTransfer();
-  for (const item of list) transfer.items.add(item);
-  input.files = transfer.files;
-}
-async function updateFileInfo() {
-  const revision = ++fileRevision;
-  if (sourceType.value === "png") {
-    const frames = [...sequence.files];
-    const info = calibration.files[0];
-    fileInfo.textContent =
-      frames.length || info
-        ? [
-            t(`${frames.length} PNG frames`, `${frames.length} 张 PNG`),
-            sizeLabel(frames.reduce((sum, item) => sum + item.size, 0)),
-            info?.name ?? t("Add intrinsics.json", "请添加内参 JSON"),
-          ].join(" · ")
-        : "";
-    if (info)
-      try {
-        const { width, height, fps } = JSON.parse(await info.text());
-        if (
-          revision === fileRevision &&
-          [width, height, fps].every(Number.isFinite)
-        )
-          fileInfo.textContent += ` · ${width} × ${height} · ${fps} fps`;
-      } catch {
-        /* Upload validation reports invalid JSON. */
-      }
-    return;
-  }
-  const selectedFile = file.files[0];
-  fileInfo.textContent = selectedFile
-    ? `${selectedFile.name} · ${sizeLabel(selectedFile.size)}`
-    : "";
-  if (!selectedFile) return;
-  const media = document.createElement("video");
-  const url = URL.createObjectURL(selectedFile);
-  const cleanup = () => {
-    URL.revokeObjectURL(url);
-    media.removeAttribute("src");
-    media.load();
-  };
-  media.preload = "metadata";
-  media.addEventListener(
-    "loadedmetadata",
-    () => {
-      if (revision === fileRevision)
-        fileInfo.textContent +=
-          ` · ${media.videoWidth} × ${media.videoHeight}` +
-          (Number.isFinite(media.duration)
-            ? ` · ${media.duration.toFixed(1)} s`
-            : "");
-      cleanup();
-    },
-    { once: true },
-  );
-  media.addEventListener("error", cleanup, { once: true });
-  media.src = url;
-}
-
-async function loadExample() {
-  if (busy || example.disabled) return;
-  example.disabled = true;
-  try {
-    const response = await fetch("./example.mp4.b64");
-    if (!response.ok) throw new Error("example_missing");
-    const bytes = Uint8Array.from(atob(await response.text()), (char) =>
-      char.charCodeAt(0),
-    );
-    pickFiles(file, [
-      new File([bytes], "example-orbit.mp4", { type: "video/mp4" }),
-    ]);
-    sourceType.value = "video";
-    focal.value = "";
-    height.value = "1.65";
-    changeSource();
-    height.value = "1.65";
-    if (!submit.disabled) await submitInput(false);
-    else message("executable_missing", true);
-  } catch {
-    message("example_missing", true);
-  } finally {
-    example.disabled = false;
-  }
-}
-
-for (const input of [file, sequence, calibration])
-  input.addEventListener("change", () => void updateFileInfo());
-const dropArea = upload.querySelector(".camera-drop");
-dropArea.addEventListener("dragover", (event) => {
-  event.preventDefault();
-  if (!busy) dropArea.classList.add("dragging");
-});
-dropArea.addEventListener("dragleave", (event) => {
-  if (!dropArea.contains(event.relatedTarget))
-    dropArea.classList.remove("dragging");
-});
-dropArea.addEventListener("drop", (event) => {
-  event.preventDefault();
-  dropArea.classList.remove("dragging");
-  if (busy) return;
-  const files = [...event.dataTransfer.files];
-  const frames = files.filter((item) => /\.png$/i.test(item.name));
-  const settings = files.filter((item) => /\.json$/i.test(item.name));
-  if (files.length === 1 && /\.(mp4|mov|webm)$/i.test(files[0].name)) {
-    pickFiles(file, files);
-    sourceType.value = "video";
-  } else if (
-    files.length === frames.length + settings.length &&
-    settings.length <= 1 &&
-    files.length
-  ) {
-    if (frames.length) pickFiles(sequence, frames);
-    if (settings.length) pickFiles(calibration, settings);
-    sourceType.value = "png";
-  } else {
-    return message("unsupported_container", true);
-  }
-  changeSource();
-  message("");
-});
-
-function syncUploadControls() {
-  const disabled = busy || (!!runtime && !runtime.python.ready);
-  submit.disabled = disabled;
-  blend.disabled = !runtime?.blender.version;
-  if (blend.disabled) blend.checked = false;
-  blendModeField.hidden = !blend.checked;
-  blendMode.disabled = !blend.checked || busy;
-}
-
-function renderEnvironment() {
-  const { python, blender, preparation, canPrepare } = runtime;
-  const missing = t("Unavailable", "不可用");
-  const version = (value) => value || missing;
-  environmentChecks.replaceChildren(
     node(
-      "li",
-      {},
-      `Python · ${version(python.version)} · ${python.executable}`,
-    ),
-    node("li", {}, `numpy · ${version(python.modules?.numpy?.version)}`),
-    node(
-      "li",
-      {},
-      `cv2 · ${version(python.modules?.cv2?.version)}`,
-      python.modules?.cv2?.error === "opencv_version"
-        ? t(" · Requires ≥ 4.10", " · 需要 ≥ 4.10")
-        : "",
-    ),
-
-    node(
-      "li",
-      {},
-      `Blender · ${version(blender.version)} · ${blender.executable}`,
+      "div",
+      { className: "camera-progress-row" },
+      node("span", {}, label),
+      bar,
+      node("span", {}, value == null ? "—" : value + "%"),
     ),
   );
-  const guidance = [];
-  const steps = {
-    checking: t("Checking Python…", "正在检查 Python…"),
-    creating: t(
-      "Creating a project virtual environment…",
-      "正在创建项目虚拟环境…",
-    ),
-    installing: t("Installing Python dependencies…", "正在安装 Python 依赖…"),
-    verifying: t("Verifying Python imports…", "正在验证 Python 导入…"),
-    saving: t("Saving the project interpreter…", "正在保存项目解释器…"),
-  };
-  const failures = {
-    python_missing: t(
-      "Install Python 3.10 or newer, or correct PENGUIN_CAMERA_PYTHON on the server, then check again.",
-      "请在服务端安装 Python 3.10 或更高版本，或修正 PENGUIN_CAMERA_PYTHON，再点「重新检查」。",
-    ),
-    venv_failed: t(
-      "Virtual environment creation failed. Install venv support for the server’s Python, then try again.",
-      "虚拟环境创建失败。请为服务端 Python 安装 venv 支持，再点「一键准备环境」。",
-    ),
-    install_failed: t(
-      "Dependency installation failed. Check the server’s package index, connection and Python version, then try again.",
-      "依赖安装失败。请检查服务端包索引、网络和 Python 版本，再点「一键准备环境」。",
-    ),
-    imports_failed: t(
-      "The installed modules did not import. Check the server’s Python and native runtime, then try again.",
-      "已安装的模块导入失败。请检查服务端的 Python 和系统运行库，再点「一键准备环境」。",
-    ),
-    configuration_failed: t(
-      "The project environment could not be saved. Check the server’s data directory permissions, then try again.",
-      "未能保存项目环境。请检查服务端数据目录权限，再点「一键准备环境」。",
-    ),
-  };
-  if (preparation?.status === "preparing") {
-    guidance.push(steps[preparation.step]);
-  } else if (preparation?.status === "failed") {
-    guidance.push(failures[preparation.error]);
-  } else if (python.error) {
-    guidance.push(failures.python_missing);
-  } else if (python.ready) {
-    guidance.push(
-      python.installer
-        ? t(
-            `Project environment ready · ${python.installer}`,
-            `项目环境已就绪 · ${python.installer}`,
-          )
-        : t("Python dependencies are ready.", "Python 依赖已就绪。"),
-    );
-  } else if (canPrepare) {
-    guidance.push(
-      t(
-        "Select Set up environment to install the missing Python dependencies.",
-        "点击「一键准备环境」安装缺少的 Python 依赖。",
-      ),
-    );
-  } else {
-    guidance.push(errors.environment_unavailable);
-  }
-  if (!blender.version)
-    guidance.push(
-      t(
-        "Blender is unavailable. Install Blender 5.3 on the server (4.2 and 4.5 LTS also work). Put blender-5.3 or blender on PATH, or set PENGUIN_CAMERA_BLENDER to the executable's absolute path. Restart the service after changing its environment, then select Check again. JSON export is still available.",
-        "未找到可用的 Blender。请在服务端安装 Blender 5.3，也兼容 4.2 和 4.5 LTS。Windows 会检查 Program Files 默认安装目录。将 blender-5.3 或 blender 加入 PATH，或设置 PENGUIN_CAMERA_BLENDER 为可执行文件的绝对路径。修改服务端环境后重启服务，再点「重新检查」。仍可导出轨迹 JSON。",
-      ),
-    );
-  environmentStatus.textContent = guidance.join(" ");
-  prepareEnvironment.hidden = !canPrepare || python.ready;
-  prepareEnvironment.disabled = preparation?.status === "preparing";
-  syncUploadControls();
 }
 
 async function refreshEnvironment() {
   if (checkingEnvironment) return;
   checkingEnvironment = true;
-  clearTimeout(environmentPoll);
   checkEnvironment.disabled = true;
   try {
     runtime = await api("environment");
-    renderEnvironment();
+    const { executable, version } = runtime.blender;
+    environmentChecks.replaceChildren(
+      node(
+        "li",
+        {},
+        "Blender · " +
+          (version || t("Unavailable", "不可用")) +
+          " · " +
+          executable,
+      ),
+    );
+    environmentStatus.textContent = version
+      ? ""
+      : t(
+          "To build .blend files, install Blender on the server or set PENGUIN_CAMERA_BLENDER. JSON and script downloads are available.",
+          "生成 .blend 需要在服务端安装 Blender，或设置 PENGUIN_CAMERA_BLENDER。仍可下载 JSON 和导出脚本。",
+        );
     render();
-    if (runtime.preparation?.status === "preparing")
-      environmentPoll = setTimeout(() => void refreshEnvironment(), 800);
   } catch {
     environmentStatus.textContent = t(
-      "Environment check failed. Select Check again.",
-      "无法读取环境自检结果。请点「重新检查」。",
+      "Could not check Blender.",
+      "无法检查 Blender。",
     );
-    prepareEnvironment.disabled = false;
   } finally {
     checkingEnvironment = false;
     checkEnvironment.disabled = false;
   }
 }
 
-async function startEnvironmentSetup() {
-  prepareEnvironment.disabled = true;
+async function deleteHistoryJob(job) {
+  if (deleting || !job.canDelete) return;
+  const confirmed = await confirmAction(
+    t(
+      `Permanently delete “${job.name}” and its saved media, trajectory and exports from this workbench?`,
+      `永久删除「${job.name}」及工作台保存的输入素材、轨迹和导出文件？`,
+    ),
+    t("Delete task", "删除任务"),
+  );
+  if (!confirmed) return;
+  deleting = job.id;
+  historyNotice.hidden = true;
+  render();
   try {
-    await api("environment/prepare", { method: "POST" });
-    environmentStatus.textContent = t(
-      "Preparing the project environment…",
-      "正在准备项目环境…",
-    );
-    await refreshEnvironment();
-  } catch (error) {
-    environmentStatus.textContent =
-      errors[error.message] ||
-      t("Setup could not start. Try again.", "无法启动环境准备。请重试。");
-    prepareEnvironment.disabled = false;
-  }
-}
-
-upload.addEventListener("submit", (event) => {
-  event.preventDefault();
-  void submitInput(blend.checked);
-});
-
-async function submitInput(exportBlend) {
-  if (busy) return;
-  const movie = file.files?.[0];
-  const png = sourceType.value === "png";
-  const frames = png
-    ? [...sequence.files].sort((a, b) =>
-        a.name.localeCompare(b.name, "en", { numeric: true }),
-      )
-    : [];
-  const intrinsics = calibration.files?.[0];
-  if (png && (frames.length < 2 || frames.length > 3000 || !intrinsics))
-    return message("invalid_sequence", true);
-  if (!png && !movie) return message("select_video", true);
-  if (!png && movie.size > maxUpload) return message("file_too_large", true);
-  busy = true;
-  syncUploadControls();
-  message(t("Uploading to this workbench…", "正在上传至本机工作台…"));
-  try {
-    const query = new URLSearchParams({
-      name: png ? frames[0].name + " … " + frames.at(-1).name : movie.name,
-      height: height.value,
-      blend: exportBlend ? "1" : "0",
-      blendMode: exportBlend ? blendMode.value : "world",
+    await api("jobs/" + job.id, { method: "DELETE" }).catch((error) => {
+      if (error.message !== "unknown_job") throw error;
     });
-    const headers = { "content-type": "application/octet-stream" };
-    let job;
-    if (png) {
-      query.set("count", String(frames.length));
-      query.set("variant", variant.value);
-      const { id } = await api("sequences?" + query, {
-        method: "POST",
-        headers,
-        body: intrinsics,
-      });
-      const base = "sequences/" + id;
-      try {
-        for (const [index, frame] of frames.entries()) {
-          message(
-            t(
-              `Uploading PNG ${index + 1}/${frames.length}…`,
-              `正在上传 PNG ${index + 1}/${frames.length}…`,
-            ),
-          );
-          await api(base + "/" + index, {
-            method: "PUT",
-            headers,
-            body: frame,
-          });
-        }
-        job = await api(base, { method: "POST" });
-      } catch (error) {
-        await api(base, { method: "DELETE" }).catch(() => {});
-        throw error;
-      }
-      sequence.value = calibration.value = "";
-    } else {
-      if (focal.value) query.set("focalMm", focal.value);
-      job = await api("jobs?" + query, {
-        method: "POST",
-        headers,
-        body: movie,
-      });
-      file.value = "";
-      focal.value = "";
-    }
-    jobs = [job, ...jobs.filter((other) => other.id !== job.id)];
-    void updateFileInfo();
-    selected = job.id;
-    render();
-    await refresh();
-  } catch (error) {
-    message(
-      error.message === "network"
-        ? t(
-            "The upload failed. Check the server connection.",
-            "上传失败，请检查工作台连接。",
-          )
-        : error.message,
-      true,
+    const index = jobs.findIndex((entry) => entry.id === job.id);
+    jobs = jobs.filter((entry) => entry.id !== job.id);
+    if (selected === job.id)
+      selected =
+        jobs[Math.min(Math.max(0, index), jobs.length - 1)]?.id ?? null;
+    historyNotice.textContent = t(
+      `Deleted “${job.name}”.`,
+      `已删除「${job.name}」。`,
     );
+    historyNotice.classList.remove("error");
+  } catch (error) {
+    historyNotice.textContent =
+      errors[error.message] ??
+      t("Could not delete the task.", "删除任务失败。");
+    historyNotice.classList.add("error");
   } finally {
-    busy = false;
-    syncUploadControls();
+    deleting = null;
+    historyNotice.hidden = false;
+    render();
+    await refresh(true);
   }
 }
 
 function historyItem(job) {
   const b = button("", () => {
+    historyNotice.hidden = true;
     selected = job.id;
     render();
   });
   b.setAttribute("aria-pressed", String(job.id === selected));
   b.dataset.jobId = job.id;
   b.append(
-    node("strong", {}, job.name),
+    node("strong", { id: "task-name-" + job.id }, job.name),
     node(
       "small",
       {},
@@ -1118,7 +774,12 @@ function historyItem(job) {
       ].join(" · "),
     ),
   );
-  return node("li", {}, b);
+  const remove = button(t("Delete", "删除"), () => deleteHistoryJob(job));
+  remove.className = "camera-history-delete";
+  remove.setAttribute("aria-describedby", "task-name-" + job.id);
+  remove.disabled = !job.canDelete || deleting !== null;
+  if (!job.canDelete) remove.title = errors.job_busy;
+  return node("li", {}, b, remove);
 }
 
 function link(label, id, artifact) {
@@ -1134,9 +795,27 @@ function displayMetrics(job) {
   metrics.replaceChildren();
   actions.replaceChildren();
   if (!summary) {
+    if (
+      job?.variant === "pelvis" &&
+      ["cancelled", "failed"].includes(job.status)
+    ) {
+      actions.append(
+        button(t("Retry tracking", "重新反求"), async (event) => {
+          const control = event.currentTarget;
+          control.disabled = true;
+          try {
+            await api("jobs/" + job.id + "/retry", { method: "POST" });
+            await refresh();
+          } catch (error) {
+            message(error.message, true);
+            control.disabled = false;
+          }
+        }),
+      );
+    }
     quality.textContent = t(
-      "Checks appear after tracking finishes.",
-      "反求完成后显示自检指标。",
+      "Select a completed job to see its checks.",
+      "选择已完成的历史任务查看自检指标。",
     );
     return;
   }
@@ -1146,6 +825,14 @@ function displayMetrics(job) {
     Number.isFinite(n) ? n.toFixed(amount) + " " + unit : "—";
   for (const [label, value] of [
     [t("CPU per frame", "单帧 CPU"), format(summary.latency_ms, 2, "ms")],
+    ...(Number.isFinite(summary.input_to_output_ms)
+      ? [
+          [
+            t("PNG to JSON per frame", "PNG 到 JSON 每帧耗时"),
+            format(summary.input_to_output_ms, 2, "ms"),
+          ],
+        ]
+      : []),
     [
       t("Background residual", "背景模型残差"),
       format(summary.background_residual_px, 2, "px"),
@@ -1168,6 +855,16 @@ function displayMetrics(job) {
         "Calibrated intrinsics · Metric scale uses the subject height.",
         "使用标定内参，米制尺度来自输入身高。",
       );
+  if (summary.scale_source === "fixed_anthropometric_prior")
+    quality.textContent = summary.intrinsics.estimated
+      ? t(
+          "Assumed 60° field of view · Distances are approximate.",
+          "长边视角按 60° 估算，机位距离为近似值。",
+        )
+      : t(
+          "Calibrated intrinsics · Scale uses a fixed body-size prior.",
+          "使用标定内参，米制尺度来自固定人体尺寸先验。",
+        );
   if (summary.lens) {
     const lens = summary.lens;
     const supplied = lens.source === "supplied-focal";
@@ -1285,6 +982,7 @@ function failureText(failure) {
   const labels = {
     environment: t("Environment", "环境"),
     tracking: t("Tracking", "轨迹反求"),
+    decoding: t("Video decoding", "视频解码"),
     checking: t("Validation", "轨迹校验"),
     export: t("Blender export", "Blender 导出"),
   };
@@ -1294,7 +992,13 @@ function failureText(failure) {
       ? null
       : t(`exit ${failure.exitCode}`, `退出码 ${failure.exitCode}`),
     failure.signal,
-    errors[failure.detail] ?? failure.detail,
+    failure.detail === "executable_missing" &&
+    ["decoding", "tracking", "checking"].includes(failure.stage)
+      ? t(
+          "Check the Python executable on the server.",
+          "请检查服务端的 Python 路径。",
+        )
+      : (errors[failure.detail] ?? failure.detail),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1305,7 +1009,11 @@ function render() {
   const historyKey =
     selected +
     "/" +
-    jobs.map((entry) => entry.id + ":" + entry.status).join(",");
+    deleting +
+    "/" +
+    jobs
+      .map((entry) => [entry.id, entry.status, entry.canDelete].join(":"))
+      .join(",");
   if (historyKey !== historyRevision) {
     historyRevision = historyKey;
     history.replaceChildren(...jobs.map(historyItem));
@@ -1315,34 +1023,53 @@ function render() {
       );
   }
   if (displayed !== (job?.id ?? null)) {
-    clearInterval(sequencePlayback);
-    sequencePlayback = undefined;
+    stopSequence();
+    player.pause();
+    nativeFailed = false;
     displayed = job?.id ?? null;
     trajectory = null;
     worldData = null;
     pelvisData = null;
     worldCheck.update(null);
-    selectWorld.hidden = false;
+    selectWorld.hidden = true;
     worldUnavailable.hidden = true;
-    showCoordinates(true);
+    showCoordinates(false);
     loaded = null;
     requestVersion += 1;
-    const png = job?.container === "png";
-    player.hidden = !job || png;
-    sequencePreview.hidden = !png;
-    sequenceSeek.hidden = !png;
+    sequenceControls.hidden = true;
     sequenceSeek.value = "0";
-    sequenceSeek.max = String(Math.max(0, (job?.frameCount ?? 1) - 1));
     previewIndex = -1;
-    if (!png) sequencePreview.removeAttribute("src");
-    empty.hidden = !!job;
+    sequencePreview.removeAttribute("src");
+    previewNotice.hidden = true;
     caption.hidden = !job;
     filename.textContent = job?.name ?? "";
-    if (job && !png) player.src = "../api/jobs/" + job.id + "/video";
-    else player.removeAttribute("src");
-    draw();
+    if (job && job.container !== "png") {
+      player.src = "../api/jobs/" + job.id + "/video";
+    } else if (player.hasAttribute("src")) {
+      player.removeAttribute("src");
+      player.load();
+    }
   }
-  if (!busy || job) {
+  const sequence =
+    job?.container === "png" ||
+    (nativeFailed && job?.videoUpload && job.frameCount > 0);
+  player.hidden = !job || sequence || nativeFailed;
+  sequenceControls.hidden = sequencePreview.hidden = !sequence;
+  empty.hidden = !!job && (!nativeFailed || sequence);
+  if (!empty.hidden)
+    empty.textContent = job
+      ? t(
+          "This video cannot be played in this browser.",
+          "浏览器无法播放此视频。",
+        )
+      : t("No saved trajectory selected.", "尚未选择历史轨迹。");
+  if (sequence) {
+    sequenceSeek.max = String(Math.max(0, (job.frameCount ?? 1) - 1));
+    sequenceToggle.disabled = sequenceSeek.disabled = !(job.frameCount > 1);
+    if (job.frameCount && !sequencePreview.hasAttribute("src"))
+      requestSequenceFrame();
+  }
+  {
     const notice = job?.error ?? job?.blendError;
     message(
       notice || phases[job?.status],
@@ -1389,20 +1116,22 @@ function render() {
 }
 
 let refreshing = false;
-async function refresh() {
-  if (refreshing) return;
+let listVersion = 0;
+async function refresh(force = false) {
+  if (refreshing && !force) return;
+  const version = ++listVersion;
   refreshing = true;
   try {
     const response = await api("jobs");
+    if (version !== listVersion) return;
     jobs = response.jobs;
-    maxUpload = response.maxUpload;
     if (!jobs.some((job) => job.id === selected))
       selected = jobs[0]?.id ?? null;
     render();
   } catch {
-    if (!busy) message("network", true);
+    if (version === listVersion) message("network", true);
   } finally {
-    refreshing = false;
+    if (version === listVersion) refreshing = false;
   }
 }
 
@@ -1597,15 +1326,55 @@ function drawCurves(ctx, w, h, { frames, isWorld, jumps }) {
   return { elevations, distances };
 }
 
+function requestSequenceFrame() {
+  if (!displayed || sequenceControls.hidden) return;
+  const url = "../api/jobs/" + displayed + "/frame?index=" + sequenceSeek.value;
+  if (
+    sequencePreview.getAttribute("src") !== url ||
+    (sequencePreview.complete && !sequencePreview.naturalWidth)
+  )
+    sequencePreview.src = url;
+}
+
+function stopSequence() {
+  clearInterval(sequencePlayback);
+  sequencePlayback = undefined;
+  sequenceToggle.textContent = t("Play", "播放");
+}
+
+function toggleSequence() {
+  if (sequencePlayback !== undefined) return stopSequence();
+  if (sequenceControls.hidden || sequenceToggle.disabled) return;
+  const last = Number(sequenceSeek.max);
+  if (Number(sequenceSeek.value) === last) sequenceSeek.value = "0";
+  requestSequenceFrame();
+  sequenceToggle.textContent = t("Pause", "暂停");
+  const fps =
+    trajectory?.fps ??
+    jobs.find((job) => job.id === displayed)?.summary?.fps ??
+    25;
+  sequencePlayback = setInterval(() => {
+    // Do not replace an image request before the current frame has decoded.
+    if (previewIndex !== Number(sequenceSeek.value)) return;
+    if (previewIndex >= last) return stopSequence();
+    sequenceSeek.value = String(previewIndex + 1);
+    requestSequenceFrame();
+  }, 1000 / fps);
+}
+
 function seekFrame(index) {
   if (!trajectory) return;
   const i = Math.max(
     0,
     Math.min(trajectory.frames.length - 1, Math.round(index)),
   );
-  if (sequenceSeek.hidden) player.currentTime = trajectory.frames[i].t;
-  else sequenceSeek.value = String(i);
-  draw();
+  if (sequenceControls.hidden) {
+    if (!player.hidden && player.readyState)
+      player.currentTime = trajectory.frames[i].t;
+  } else {
+    sequenceSeek.value = String(i);
+    requestSequenceFrame();
+  }
 }
 
 function draw(videoTime) {
@@ -1613,9 +1382,9 @@ function draw(videoTime) {
   const top = plan.hidden ? null : plot(plan, view, drawPlan);
   const side = plot(curves, view, drawCurves);
   const fs = trajectory?.frames ?? [];
-  const png = !sequenceSeek.hidden;
+  const png = !sequenceControls.hidden;
   const time = png
-    ? Number(sequenceSeek.value) / (trajectory?.fps ?? 1)
+    ? Math.max(0, previewIndex) / (trajectory?.fps ?? 25)
     : typeof videoTime === "number"
       ? videoTime
       : player.currentTime;
@@ -1624,11 +1393,6 @@ function draw(videoTime) {
       ? (fs.length - 1) / trajectory.fps
       : NaN
     : player.duration;
-  if (png && displayed && previewIndex !== Number(sequenceSeek.value)) {
-    previewIndex = Number(sequenceSeek.value);
-    sequencePreview.src =
-      "../api/jobs/" + displayed + "/frame?index=" + previewIndex;
-  }
   const index = fs.length
     ? Math.min(fs.length - 1, Math.round(time * trajectory.fps))
     : 0;
@@ -1636,7 +1400,14 @@ function draw(videoTime) {
   if (displayed) {
     const format = (sec) =>
       Number.isFinite(sec) ? sec.toFixed(1) + " s" : "—";
-    timecode.textContent = [format(time), format(duration)].join(" / ");
+    const timestamp = [format(time), format(duration)].join(" / ");
+    const frame = fs[index];
+    let status = "";
+    if (!worldMode && frame?.occlusion_recovery === "out_of_view")
+      status = t("Subject out of view · estimated pose", "人物出画 · 位姿为估计");
+    else if (!worldMode && frame?.occlusion_bridged)
+      status = t("Estimated pose", "位姿为估计");
+    timecode.textContent = status ? timestamp + "  ·  " + status : timestamp;
   }
   if (top?.geometry?.points[index]) {
     const ctx = top.context;
@@ -1711,7 +1482,8 @@ if (typeof player.requestVideoFrameCallback === "function") {
       draw();
     });
 }
-showCoordinates(true);
+selectWorld.hidden = true;
+showCoordinates(false);
 curves.addEventListener("pointerdown", (event) => {
   if (!trajectory) return;
   const t = Math.min(
@@ -1731,28 +1503,15 @@ document.addEventListener("keydown", (event) => {
     event.ctrlKey ||
     event.metaKey ||
     event.target.closest?.(
-      "input,select,textarea,button,a,summary,[contenteditable]",
+      "input,select,textarea,button,a,video,summary,[contenteditable]",
     )
   )
     return;
-  const png = !sequenceSeek.hidden;
+  const png = !sequenceControls.hidden;
   if (event.code === "Space") {
     if (event.repeat) return;
     if (png) {
-      if (sequencePlayback) {
-        clearInterval(sequencePlayback);
-        sequencePlayback = undefined;
-      } else {
-        if (Number(sequenceSeek.value) === trajectory.frames.length - 1)
-          seekFrame(0);
-        sequencePlayback = setInterval(() => {
-          seekFrame(Number(sequenceSeek.value) + 1);
-          if (Number(sequenceSeek.value) === trajectory.frames.length - 1) {
-            clearInterval(sequencePlayback);
-            sequencePlayback = undefined;
-          }
-        }, 1000 / trajectory.fps);
-      }
+      toggleSequence();
     } else if (player.paused) void player.play().catch(() => {});
     else player.pause();
   } else if (["ArrowLeft", "ArrowRight"].includes(event.key)) {
@@ -1764,7 +1523,6 @@ document.addEventListener("keydown", (event) => {
   else return;
   event.preventDefault();
 });
-changeSource();
 void refreshEnvironment();
 await refresh();
 setInterval(() => {

@@ -1142,7 +1142,7 @@
       "synthetic": true,
       "confidence_levels": true,
       "film_comparison": true,
-      "evidence": "docs/world-track-results.md",
+      "evidence": "docs/archive/legacy-solver/world-track-results.md",
       "measured": {
         "W": 1.0
       },

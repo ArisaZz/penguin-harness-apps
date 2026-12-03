@@ -1,5 +1,5 @@
 /** Install the shared desk sources beside each standalone workbench before it is packed. */
-import { copyFile, cp } from "node:fs/promises";
+import { copyFile, cp, mkdir, rm } from "node:fs/promises";
 
 const shared = new URL("./", import.meta.url);
 const deskApps = [
@@ -21,15 +21,44 @@ for (const slug of deskApps) {
 }
 
 const camera = new URL("../../plugins/camera-trajectory/", shared);
-await copyFile(
-  new URL("docs/evolution.json", camera),
-  new URL("workbenches/camera-trajectory/ui/evolution.json", camera),
-);
-await cp(
-  new URL("tools/", camera),
-  new URL("workbenches/camera-trajectory/tools/", camera),
-  {
-    recursive: true,
-    filter: (file) => !file.split(/[\\/]/).includes("__pycache__"),
-  },
-);
+for (const file of [
+  "evolution.json",
+  "pelvis-trials.json",
+  "pelvis-heading.json",
+  "pelvis-inclination.json",
+  "pelvis-recovery.json",
+  "pelvis-reacquire.json",
+]) {
+  await copyFile(
+    new URL("docs/" + file, camera),
+    new URL("workbenches/camera-trajectory/ui/" + file, camera),
+  );
+}
+// This directory is generated and older builds may still contain retired solvers.
+const cameraTools = new URL("workbenches/camera-trajectory/tools/", camera);
+await rm(cameraTools, { recursive: true, force: true });
+await mkdir(cameraTools, { recursive: true });
+for (const file of [
+  "blender_export.py",
+  "verify_trajectory.py",
+  "decode_video.py",
+  "pelvis_solver.py",
+  "pose_crop.py",
+  "body_view.py",
+  "heading.py",
+  "body_evidence.py",
+  "inclination.py",
+  "head_view.py",
+  "human_heading.py",
+  "subject_track.py",
+  "stationary_root.py",
+  "edge_pass.py",
+  "scene_vertical.py",
+  "background_motion.py",
+  "requirements.txt",
+]) {
+  await copyFile(new URL("tools/" + file, camera), new URL(file, cameraTools));
+}
+await cp(new URL("tools/weights/", camera), new URL("weights/", cameraTools), {
+  recursive: true,
+});

@@ -154,8 +154,8 @@ export function unavailableWorld(data) {
   const world = data.world;
   if (!world)
     return t(
-      "This job predates world tracking. Track the clip again to check world motion.",
-      "这份历史任务缺少世界系数据。重新反求可检查世界运动。",
+      "This saved job contains only subject-relative poses.",
+      "这份历史任务仅保存了相对人物的位姿。",
     );
   const d = world.diagnostics;
   const reasons =

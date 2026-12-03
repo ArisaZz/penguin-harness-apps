@@ -1,36 +1,21 @@
 ---
 name: camera-trajectory
-description: 从视频或标定帧序列以离线 CPU 反求世界系机位及人物路径，并校验、导出到 Blender。
-version: 2026.11.27.5
+description: 从视频或标定 PNG 序列估计骨盆系机位，回放轨迹并导出 Blender 动画。
+version: 2026.12.02.3
 ---
 
-# 相机轨迹反求
+# 骨盆系相机轨迹反求与导出
 
-在应用中心打开「相机轨迹反求」，选视频或 PNG 序列与内参，再填写主体身高。「反求轨迹」在宿主本地运行。勾选「生成 .blend」可选择世界系或相对人物导出。工作台不依赖任何模型服务，推理使用 OpenCV DNN、包内权重和 CPU。
+打开「新建轨迹反求任务」，选择单镜头 MP4、MOV 或 WebM 后点击「反求轨迹」。视频自动按 25 fps 转为 PNG，可选填正向画面的标定内参；未填时按长边 60° 视角估算。已有 PNG 可切换「输入类型」到「PNG 序列」，选择帧与固定内参 JSON。服务端通过 `PENGUIN_CAMERA_PYTHON` 选择装有 `tools/requirements.txt` 的解释器。结果在每帧的完整骨盆坐标系下，平移采用米、旋转采用 wxyz 四元数。开发评测可运行 `evaluation/trial.py` 比较任意一对已注册的求解器，并从 `round.json` 读取所选版本。
 
-「环境自检」显示 Python、numpy、cv2 和 Blender 的可用性。缺少 Python 依赖时点「一键准备环境」，这一步只做一次，只在装依赖时联网。之后工作台使用工作台保存的项目解释器。缺 Blender 时可在服务端安装后点「重新检查」，或先导出 JSON 与脚本。
+在工作台的「历史任务」选择已完成的任务，用视频或序列帧核对世界系与相对人物的轨迹。结果只含骨盆系时选择「相机相对人物」。世界系标注为相对尺度时保留原单位。
 
-## 命令行输入
-
-从已安装包的根目录运行，选用已安装 `tools/requirements.txt` 的本地 Python。把输入放在本机，输出放在可写任务目录。
+从工作台下载轨迹 JSON 和 Blender 脚本，也可在服务端生成对应坐标系的 `.blend`。命令行使用插件中的校验和导出工具：
 
 ```bash
-CUDA_VISIBLE_DEVICES="" python tools/track.py \
-  --video /path/shot.mp4 --subject-height 1.74 --out /path/job/trajectory.json
+python3 tools/verify_trajectory.py /path/to/trajectory.json
+blender -b --python-exit-code 1 -P tools/blender_export.py -- \
+  --mode world --trajectory /path/to/trajectory.json --blend /path/to/camera-world.blend
 ```
 
-标定帧序列用 `--images /path/images --intrinsics /path/intrinsics.json` 代替 `--video`。帧文件名按时间排序。内参 JSON 写入 `width`、`height`、`fx`、`fy`、`cx`、`cy`、`fps`。视频也可用 `--intrinsics` 覆盖估计值。固定焦距且已知当前画幅的 35 mm 等效焦距时，在工作台填写该值，或用 `--focal-mm 70`（范围 8–250 mm）。主点取画面中心，留空使用自动估计。优先选择连续单镜头，并按可见主体填写身高以锚定米制尺度。
-
-## 校验和导出
-
-1. 执行 `python tools/verify_trajectory.py /path/job/trajectory.json`。检查帧数、时间戳、单位四元数、背景残差、主体观测覆盖和旋转高频能量。电影无真值时，自检指标用于排序和检查低置信段。
-2. 先在工作台同步检查视频、世界系机位与人物路径、位移及仰角曲线。特别检查切镜、主体遮挡、身体裁切和锐利扫镜附近。
-3. 工作台可直接下载 JSON、`build_camera_in_blender.py` 及可选 `.blend`。将 JSON 和脚本放在同一目录，从 Blender 的 Scripting 工作区打开脚本并执行 Run Script。命令行也可运行：
-
-   ```bash
-   blender -b --python-exit-code 1 -P tools/blender_export.py -- \
-     --mode world --trajectory /path/job/trajectory.json --blend /path/job/camera-world.blend
-   ```
-
-4. 世界系不可解时查看 `world.reason_codes` 和背景占比。需要任务口径或换人重拍时，明确用 `--mode subject`。
-5. 如果 Blender 可执行文件缺失，保留已校验的 JSON，使用脚本在装有 Blender 5.3 的机器中导入，也兼容 4.2 和 4.5 LTS。工作台默认从服务端 `PATH` 查找 `blender-5.3`，然后查找 `blender`。配置 `PENGUIN_CAMERA_BLENDER` 的绝对路径可覆盖查找结果。如果轨迹主体丢失，优先缩短到可见的单镜头、补准确内参与身高，然后重新运行。若旋转或构图仍漂移，注明低置信时间段后交给使用者复核。标定帧序列默认用 `views-review` 融合动态人体地标和背景几何，参考身高 1.65 m。用 `--variant smooth` 可复现纯几何基线。
+使用 `--mode subject` 导出相对人物动画。服务端通过 `PENGUIN_CAMERA_BLENDER` 或系统安装路径定位 Blender。

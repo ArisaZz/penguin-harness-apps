@@ -13,7 +13,7 @@
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.workbenches.json && tsc -p tsconfig.tests.json",
     "build:desks": "node scripts/workbench-desk/build.mjs",
-    "test:camera-browser": "node scripts/test-camera-example.mjs"
+    "test:camera-browser": "node scripts/test-camera-history.mjs"
   },
   "devDependencies": {
     "@types/node": "24.13.3",

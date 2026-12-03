@@ -1,5 +1,5 @@
 {
- "hash": "a0d00c2091a8921507143b55b7731381e660ce850bedff403f1e11e916880368",
+ "hash": "4845db515d4f29f008ff72773965d43d79ea7c0b21597a6877caf0ce74560230",
  "ifaces": {
   "@penguinharness/camera-trajectory#CameraTrajectoryPlugin": {
    "name": "CameraTrajectoryPlugin",
@@ -22,14 +22,14 @@
       "id": "camera-trajectory.card",
       "title": "Camera Trajectory",
       "titleZh": "相机轨迹反求",
-      "shortDescription": "Recover a subject-relative Blender camera track from video on local CPU.",
-      "shortDescriptionZh": "从单目视频在本机 CPU 反求相对人物的 Blender 相机轨迹。",
+      "shortDescription": "Track a camera in the moving pelvis frame from video or calibrated PNGs and export to Blender.",
+      "shortDescriptionZh": "从视频或标定 PNG 序列反求骨盆系机位，回放并导出 Blender 动画。",
       "category": "utilities",
       "icon": "icon.svg",
       "preinstall": false,
       "quickStart": {
-       "prompt": "Open Camera Trajectory in the App Center and show the local video-to-Blender workflow.",
-       "promptZh": "打开应用中心的相机轨迹反求工作台，演示视频到 Blender 轨迹的本地流程。",
+       "prompt": "Open Camera Trajectory and show how to submit a video or PNG frames with intrinsics, review the result and export to Blender.",
+       "promptZh": "打开相机轨迹工作台，演示如何提交视频或带内参的 PNG 序列、回放结果并导出 Blender 动画。",
        "skills": [
         "camera-trajectory"
        ]

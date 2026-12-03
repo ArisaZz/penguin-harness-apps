@@ -1,0 +1,544 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, extname, join } from "node:path";
+import { once } from "node:events";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { pipeline } from "node:stream/promises";
+import { chromium } from "playwright-core";
+import { rolldown } from "rolldown";
+
+const source = process.env.CAMERA_TEST_PACKAGE
+  ? join(process.env.CAMERA_TEST_PACKAGE, "workbenches", "camera-trajectory")
+  : fileURLToPath(
+      new URL(
+        "../plugins/camera-trajectory/workbenches/camera-trajectory/",
+        import.meta.url,
+      ),
+    );
+const temp = await mkdtemp(join(tmpdir(), "camera-history-"));
+const entry = join(temp, "entry.mjs");
+const bundle = await rolldown({
+  input: join(source, "index.ts"),
+  platform: "node",
+});
+await bundle.write({ file: entry, format: "esm" });
+await bundle.close();
+await symlink(join(source, "tools"), join(temp, "tools"), "dir");
+const { default: plugin } = await import(pathToFileURL(entry));
+let dispose;
+const logs = [];
+const storage = join(temp, "data");
+const { api } = plugin.modules.Workbench.create({
+  use: {
+    host: {
+      dataPaths: () => ({
+        dataDir: storage,
+        cacheDir: storage,
+        stateDir: storage,
+      }),
+      log: (message) => logs.push(message),
+    },
+  },
+  effect: (callback) => {
+    dispose = callback;
+  },
+});
+
+const mime = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".css": "text/css",
+  ".json": "application/json",
+};
+const server = createServer(async (request, response) => {
+  try {
+    const url = new URL(request.url, "http://localhost");
+    if (url.pathname.startsWith("/api/")) {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const bytes = Buffer.concat(chunks);
+      const json =
+        request.headers["content-type"]?.includes("application/json");
+      const result = await api.main.handle({
+        method: request.method,
+        path: url.pathname.slice(4),
+        query: Object.fromEntries(url.searchParams),
+        headers: request.headers,
+        body: json && bytes.length ? JSON.parse(bytes.toString("utf8")) : null,
+        bytes: json ? undefined : bytes,
+      });
+      response.writeHead(
+        result.status ?? 200,
+        result.headers ?? { "content-type": "application/json" },
+      );
+      if (result.stream) await pipeline(result.stream, response);
+      else
+        response.end(
+          result.bytes ??
+            (typeof result.body === "string"
+              ? result.body
+              : JSON.stringify(result.body)),
+        );
+    } else if (url.pathname.startsWith("/ui/")) {
+      const file = basename(url.pathname);
+      response.setHeader("content-type", mime[extname(file)] ?? "text/plain");
+      response.end(await readFile(join(source, "ui", file)));
+    } else {
+      response.writeHead(404).end();
+    }
+  } catch (error) {
+    if (!response.headersSent)
+      response.writeHead(500, { "content-type": "text/plain" });
+    response.end(String(error));
+  }
+});
+server.listen(0, "127.0.0.1");
+await once(server, "listening");
+const origin = "http://127.0.0.1:" + server.address().port;
+let browser;
+try {
+  browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({
+    locale: "zh-CN",
+    acceptDownloads: true,
+  });
+  const page = await context.newPage();
+  const crashes = [];
+  page.on("pageerror", (error) => {
+    crashes.push(error.message);
+    console.error(error.message);
+  });
+  await page.goto(origin + "/ui/index.html");
+  const id = "00000000-0000-4000-8000-000000000001";
+  const dir = join(storage, "jobs", id);
+  const intrinsics = {
+    width: 16,
+    height: 16,
+    fx: 16,
+    fy: 16,
+    cx: 8,
+    cy: 8,
+    fps: 25,
+  };
+  const frames = [0, 1].map((frame) => ({
+    frame,
+    t: frame / 25,
+    shot: 0,
+    position: [0, -3, 1 + frame / 10],
+    quaternion: [1, 0, 0, 0],
+  }));
+  const trajectory = {
+    version: 1,
+    fps: 25,
+    subject_height_m: 1.74,
+    intrinsics,
+    coordinate_system: "blender_z_up_camera_to_subject_root_quaternion_wxyz",
+    frames,
+    diagnostics: {},
+    primary_output: "world",
+    world: {
+      coordinate_system: "blender_z_up_camera_to_world_quaternion_wxyz",
+      status: "observable",
+      motion_state: "relative_scale",
+      unit: "relative",
+      scale_s: null,
+      frame0_anchor: { frame: 0, origin: "initial_camera" },
+      camera_valid: [true, true],
+      camera_positions: [
+        [0, 0, 0],
+        [1, 0, 0],
+      ],
+      camera_quaternions: frames.map((f) => f.quaternion),
+      subject_positions: null,
+      diagnostics: {
+        warnings: [],
+        feature_band_counts: { upper: 10, middle: 10, lower: 10 },
+        background_reprojection_px: {},
+      },
+    },
+  };
+  const job = {
+    id,
+    name: "Saved sequence",
+    container: "png",
+    frameCount: 2,
+    createdAt: "2026-01-01T00:00:00Z",
+    status: "completed",
+    blends: { world: "absent", subject: "absent" },
+    summary: {
+      fps: 25,
+      frames: 2,
+      intrinsics,
+      world_status: "observable",
+      world_unit: "relative",
+    },
+  };
+  await page.getByText("暂无任务。", { exact: true }).waitFor();
+  const comparison = page.locator("details").filter({
+    has: page.getByText("0.6.0 · 留出集对比", { exact: true }),
+  });
+  await comparison.locator("summary").click();
+  await comparison.getByRole("rowheader", { name: "headvote" }).waitFor();
+  for (const [method, route, status, error] of [
+    ["POST", "jobs", 410, "solver_removed"],
+    ["POST", "sequences", 400, "invalid_sequence"],
+    ["PUT", "sequences/" + id + "/0", 404, "unknown_job"],
+    ["POST", "sequences/" + id, 404, "unknown_job"],
+  ]) {
+    const result = await context.request.fetch(origin + "/api/" + route, {
+      method,
+    });
+    assert.equal(result.status(), status);
+    assert.equal((await result.json()).error, error);
+  }
+  assert.deepEqual(
+    (await (await context.request.get(origin + "/api/jobs")).json()).jobs,
+    [],
+  );
+  await mkdir(join(dir, "images"), { recursive: true });
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/1ZkAAAAASUVORK5CYII=",
+    "base64",
+  );
+  for (const name of ["00000.png", "00001.png"])
+    await writeFile(join(dir, "images", name), png);
+  await writeFile(join(dir, "trajectory.json"), JSON.stringify(trajectory));
+  await writeFile(join(dir, "job.json"), JSON.stringify(job));
+  await page.getByRole("button", { name: /Saved sequence/ }).click();
+  await page.getByRole("button", { name: "世界系", exact: true }).click();
+  await page.getByRole("heading", { name: "相机在场景中的轨迹" }).waitFor();
+  await page.locator(".camera-3d-frame[data-frame='0']").waitFor();
+  await page.getByRole("button", { name: "相机相对人物", exact: true }).click();
+  await page.getByRole("heading", { name: "相机相对骨盆的轨迹" }).waitFor();
+  await page.locator("canvas.camera-3d").focus();
+  await page.keyboard.press("ArrowRight");
+  await page.locator(".camera-3d-frame[data-frame='1']").waitFor();
+  // Sequence playback is available by pointer as well as keyboard and restarts at the end.
+  await page.getByRole("button", { name: "播放", exact: true }).click();
+  await page.getByRole("button", { name: "播放", exact: true }).waitFor();
+  assert.equal(
+    await page.getByRole("slider", { name: "序列帧" }).inputValue(),
+    "1",
+  );
+  for (const width of [1180, 768, 375]) {
+    await page.setViewportSize({ width, height: 850 });
+    const boxes = await page.evaluate(() => {
+      const rect = (selector) =>
+        document.querySelector(selector).getBoundingClientRect();
+      const player = rect(".camera-player"),
+        graph = rect(".camera-3d");
+      const form = rect(".camera-form"),
+        title = rect(".camera-form label span");
+      return {
+        overflow: document.documentElement.scrollWidth - innerWidth,
+        playerTop: player.top,
+        graphTop: graph.top,
+        graphLeft: graph.left,
+        playerRight: player.right,
+        playerBottom: player.bottom,
+        formInset: title.left - form.left,
+      };
+    });
+    assert.equal(boxes.overflow, 0);
+    assert.ok(boxes.formInset >= 12);
+    if (width > 850) {
+      assert.ok(Math.abs(boxes.playerTop - boxes.graphTop) <= 1);
+      assert.ok(boxes.graphLeft >= boxes.playerRight);
+    } else assert.ok(boxes.graphTop >= boxes.playerBottom);
+  }
+  await page.setViewportSize({ width: 1280, height: 850 });
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator('a[href$="/trajectory?download=1"]').click(),
+  ]);
+  assert.deepEqual(
+    JSON.parse(await readFile(await download.path(), "utf8")),
+    trajectory,
+  );
+  const script = await context.request.get(
+    origin + "/api/jobs/" + id + "/script",
+  );
+  assert.equal(script.status(), 200);
+  assert.equal(
+    await script.text(),
+    await readFile(join(source, "tools/blender_export.py"), "utf8"),
+  );
+  const env = await (
+    await context.request.get(origin + "/api/environment")
+  ).json();
+  if (env.blender.version) {
+    for (const mode of ["world", "subject"]) {
+      const path = "/api/jobs/" + id + "/blend?mode=" + mode;
+      assert.equal((await context.request.post(origin + path)).status(), 202);
+      const link = page.locator('a[href$="/blend?mode=' + mode + '"]');
+      await link.waitFor({ timeout: 45000 });
+      const blend = await context.request.get(origin + path);
+      assert.equal(blend.status(), 200);
+      assert.ok((await blend.body()).length > 0);
+    }
+  }
+  if (process.env.CAMERA_TEST_SEQUENCE) {
+    const sequence = process.env.CAMERA_TEST_SEQUENCE;
+    const images = join(sequence, "images");
+    const paths = (await readdir(images))
+      .filter((name) => name.endsWith(".png"))
+      .map((name) => join(images, name));
+    const params = JSON.parse(
+      await readFile(join(sequence, "intrinsics.json"), "utf8"),
+    );
+    const frame = await readFile(paths[0]);
+    const client = context.request;
+    async function uploadPair(name, data) {
+      const result = await client.post(
+        origin + "/api/sequences?count=2&name=" + name,
+        { data: params },
+      );
+      assert.equal(result.status(), 201);
+      const { id } = await result.json();
+      const endpoint = origin + "/api/sequences/" + id;
+      assert.equal((await client.post(endpoint)).status(), 400);
+      for (let i = 0; i < 2; i++) {
+        assert.equal(
+          (
+            await client.put(endpoint + "/" + i, {
+              headers: { "content-type": "image/png" },
+              data,
+            })
+          ).status(),
+          200,
+        );
+      }
+      assert.equal((await client.post(endpoint)).status(), 202);
+      return origin + "/api/jobs/" + id;
+    }
+    async function waitStatus(endpoint, expected) {
+      const deadline = Date.now() + 15000;
+      while (Date.now() < deadline) {
+        const job = await (await client.get(endpoint)).json();
+        if (job.status === expected) return job;
+        await new Promise((resolve) => setTimeout(resolve, 75));
+      }
+      throw new Error("Missing job status " + expected);
+    }
+    const cancelled = await uploadPair("cancel-retry", frame);
+    assert.equal((await client.delete(cancelled)).status(), 409);
+    assert.equal((await client.post(cancelled + "/cancel")).status(), 202);
+    await waitStatus(cancelled, "cancelled");
+    assert.equal((await client.post(cancelled + "/retry")).status(), 202);
+    await waitStatus(cancelled, "completed");
+    const broken = await uploadPair("damaged-png", frame.subarray(0, 24));
+    const failed = await waitStatus(broken, "failed");
+    assert.equal(failed.failure.stage, "tracking");
+    await page.getByLabel("输入类型").selectOption("png");
+    await page.getByLabel("PNG 序列帧").setInputFiles(paths);
+    await page
+      .getByLabel("相机内参 JSON")
+      .setInputFiles(join(sequence, "intrinsics.json"));
+    await page.getByRole("button", { name: "反求轨迹", exact: true }).click();
+    await page.waitForFunction(
+      () =>
+        document.querySelector(".camera-status")?.textContent === "可下载" &&
+        document
+          .querySelector(".camera-caption")
+          ?.textContent.includes("00000.png"),
+      undefined,
+      { timeout: 60000 },
+    );
+    const link = page.locator('a[href$="/trajectory?download=1"]');
+    const actual = await (
+      await context.request.get(await link.evaluate((a) => a.href))
+    ).json();
+    assert.equal(actual.frames.length, paths.length);
+    assert.equal(actual.diagnostics.variant, "anatomical");
+    assert.ok(
+      actual.frames.every(
+        (frame) =>
+          Number.isFinite(frame.head_heading_support) &&
+          Number.isFinite(frame.head_heading_adjustment_deg),
+      ),
+    );
+    assert.ok(
+      actual.frames.every(
+        (frame) => typeof frame.occlusion_recovery === "string",
+      ),
+    );
+    assert.ok(
+      actual.frames.every(
+        (frame) => typeof frame.occlusion_bridged === "boolean",
+      ),
+    );
+    assert.equal(
+      actual.coordinate_system,
+      "blender_z_up_camera_to_subject_root_quaternion_wxyz",
+    );
+    if (env.blender.version) {
+      await page
+        .getByRole("button", { name: "生成相机相对人物 .blend" })
+        .click();
+      await page
+        .locator('a[href$="/blend?mode=subject"]')
+        .waitFor({ timeout: 45000 });
+    }
+  }
+  if (process.env.CAMERA_TEST_VIDEO) {
+    const video = process.env.CAMERA_TEST_VIDEO;
+    await page.getByLabel("输入类型").selectOption("video");
+    await page.getByLabel("视频文件").setInputFiles(video);
+    await page.getByLabel("相机内参 JSON").setInputFiles([]);
+    await page.getByRole("button", { name: "反求轨迹", exact: true }).click();
+    await page.waitForFunction(
+      (name) =>
+        document.querySelector(".camera-caption")?.textContent.includes(name) &&
+        document.querySelector(".camera-status")?.textContent === "可下载" &&
+        document.querySelector('a[href$="/trajectory?download=1"]') != null,
+      basename(video),
+      { timeout: 60000 },
+    );
+    const link = page.locator('a[href$="/trajectory?download=1"]');
+    const data = await (
+      await context.request.get(await link.evaluate((a) => a.href))
+    ).json();
+    assert.equal(data.diagnostics.variant, "anatomical");
+    assert.equal(data.fps, 25);
+    assert.equal(data.intrinsics.estimated, true);
+    assert.ok(data.frames.length >= 2);
+    const videoPlayer = page.locator("video");
+    assert.ok(await videoPlayer.isVisible());
+    assert.ok(await page.getByRole("slider", { name: "序列帧" }).isHidden());
+    await videoPlayer.evaluate((v) => v.play());
+    await page.waitForFunction(
+      () =>
+        document.querySelector("video").currentTime > 0 &&
+        Number(document.querySelector(".camera-3d-frame").dataset.frame) > 0,
+    );
+    await videoPlayer.evaluate((v) => {
+      v.pause();
+      v.currentTime = 0;
+    });
+    await page.locator(".camera-3d-frame[data-frame='0']").waitFor();
+    // Simulate a source that the browser cannot decode. The job already has extracted frames.
+    const videoUrl = await videoPlayer.evaluate((v) => v.src);
+    const videoJob = page.locator(
+      ".camera-history button[aria-pressed='true']",
+    );
+    const videoId = await videoJob.getAttribute("data-job-id");
+    await page.route(videoUrl, (route) =>
+      route.fulfill({ contentType: "video/mp4", body: "unsupported media" }),
+    );
+    await page.getByRole("button", { name: /Saved sequence/ }).click();
+    await page.locator(`[data-job-id="${videoId}"]`).click();
+    const slider = page.getByRole("slider", { name: "序列帧" });
+    await slider.waitFor();
+    assert.equal(
+      await slider.getAttribute("max"),
+      String(data.frames.length - 1),
+    );
+    await page.getByRole("button", { name: "播放", exact: true }).click();
+    await page.waitForFunction(
+      () =>
+        Number(document.querySelector(".camera-3d-frame").dataset.frame) > 0,
+    );
+    if (data.frames.length > 10)
+      await page.getByRole("button", { name: "暂停", exact: true }).click();
+    assert.ok(await videoPlayer.isHidden());
+    await page
+      .getByText("长边视角按 60° 估算，机位距离为近似值。", { exact: true })
+      .waitFor();
+  }
+  // All tasks in this test live under the temporary workbench data root.
+  const otherId = "00000000-0000-4000-8000-000000000002";
+  const otherDir = join(storage, "jobs", otherId);
+  await mkdir(otherDir);
+  await writeFile(
+    join(otherDir, "job.json"),
+    JSON.stringify({
+      ...job,
+      id: otherId,
+      name: "Failed test",
+      status: "failed",
+      summary: undefined,
+    }),
+  );
+  await writeFile(join(otherDir, "input.mp4"), "fixture");
+  const openJob = page.locator(`[data-job-id="${id}"]`);
+  const rowFor = (jobId) =>
+    page.locator(".camera-history li").filter({
+      has: page.locator(`[data-job-id="${jobId}"]`),
+    });
+  await openJob.click();
+  const removeOther = rowFor(otherId).getByRole("button", {
+    name: "删除",
+    exact: true,
+  });
+  await removeOther.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText(/Failed test/).waitFor();
+  await dialog.getByRole("button", { name: "取消", exact: true }).click();
+  assert.equal(
+    (await context.request.get(origin + "/api/jobs/" + otherId)).status(),
+    200,
+  );
+  await removeOther.click();
+  await dialog.getByRole("button", { name: "删除任务", exact: true }).click();
+  await rowFor(otherId).waitFor({ state: "detached" });
+  assert.equal(await openJob.getAttribute("aria-pressed"), "true");
+  assert.ok(!(await readdir(join(storage, "jobs"))).includes(otherId));
+  assert.equal(
+    (await context.request.get(origin + "/api/jobs/" + otherId)).status(),
+    404,
+  );
+  assert.equal(
+    (
+      await context.request.delete(origin + "/api/jobs/" + id + "/trajectory")
+    ).status(),
+    405,
+  );
+  await rowFor(id).getByRole("button", { name: "删除", exact: true }).click();
+  await dialog.getByRole("button", { name: "删除任务", exact: true }).click();
+  await openJob.waitFor({ state: "detached" });
+  assert.equal(
+    (
+      await context.request.get(origin + "/api/jobs/" + id + "/trajectory")
+    ).status(),
+    404,
+  );
+  assert.ok(!(await readdir(join(storage, "jobs"))).includes(id));
+  const remaining = (
+    await (await context.request.get(origin + "/api/jobs")).json()
+  ).jobs;
+  await page.reload();
+  if (remaining.length) {
+    await page
+      .locator(`[data-job-id="${remaining[0].id}"][aria-pressed="true"]`)
+      .waitFor();
+  } else {
+    await page.getByText("暂无任务。", { exact: true }).waitFor();
+    await page.getByText("尚未选择历史轨迹。", { exact: true }).waitFor();
+    assert.equal(
+      await page.locator('a[href$="/trajectory?download=1"]').count(),
+      0,
+    );
+  }
+  assert.deepEqual(crashes, []);
+  console.log(
+    "Camera job routes, history playback and export downloads verified.",
+  );
+} catch (error) {
+  console.error(logs.join("\n"));
+  throw error;
+} finally {
+  await browser?.close();
+  dispose?.();
+  await new Promise((resolve) => server.close(resolve));
+  await rm(temp, { recursive: true, force: true });
+}

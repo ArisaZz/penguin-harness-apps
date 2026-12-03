@@ -335,6 +335,148 @@ function roundTable(rows) {
   );
 }
 
+function pelvisTrials() {
+  const table = node("table", {});
+  const details = node(
+    "details",
+    {},
+    node("summary", {}, t("0.3.0 · five CPU trials", "0.3.0 · 五轮 CPU 实验")),
+    node("div", { className: "evolution-table" }, table),
+  );
+  void fetch("./pelvis-trials.json")
+    .then(async (response) => {
+      if (!response.ok) throw new Error("missing_results");
+      const data = await response.json();
+      const labels = [
+        t("Round", "轮次"),
+        t("Candidate", "候选"),
+        t("Selected", "保留"),
+        "ATE (cm)",
+        "RotErr (°)",
+        t("Adjacent RPE (cm)", "相邻帧 RPE (cm)"),
+        "ms",
+      ];
+      table.append(
+        node(
+          "thead",
+          {},
+          node(
+            "tr",
+            {},
+            labels.map((label) => node("th", { scope: "col" }, label)),
+          ),
+        ),
+      );
+      const body = node("tbody", {});
+      for (const r of data.rounds) {
+        const m = r.fixed_core[r.candidate];
+        body.append(
+          node(
+            "tr",
+            {},
+            node("th", { scope: "row" }, String(r.round)),
+            node("td", {}, r.candidate),
+            node("td", {}, r.selected),
+            ...[
+              m.ate_cm,
+              m.rotation_deg,
+              m.rpe_translation_cm,
+              m.input_to_output_ms,
+            ].map((n) => node("td", {}, fixed(n))),
+          ),
+        );
+      }
+      table.append(body);
+      details.append(
+        hintText(
+          t(
+            "Candidate metrics use the same four clips in every round. Selection uses each round’s expanded development set.",
+            "表中候选指标始终来自同样四段。每轮的取舍依据该轮扩充后的整个开发集。",
+          ),
+        ),
+      );
+    })
+    .catch(() =>
+      details.append(
+        hintText(
+          t("Could not load pelvis trials.", "无法读取骨盆系实验记录。"),
+        ),
+      ),
+    );
+  return details;
+}
+
+function poseComparison(version, file, elevation) {
+  const table = node("table", {});
+  const note = hintText("");
+  const panel = node(
+    "details",
+    {},
+    node(
+      "summary",
+      {},
+      t(version + " · held-out comparison", version + " · 留出集对比"),
+    ),
+    node("div", { className: "evolution-table" }, table),
+    note,
+  );
+  void fetch(file)
+    .then(async (response) => {
+      if (!response.ok) throw new Error("missing_results");
+      const { holdout } = await response.json();
+      const labels = [
+        t("Solver", "求解器"),
+        t("Pelvis RMSE (cm)", "原坐标 RMSE (cm)"),
+        "RotErr (°)",
+        elevation
+          ? t("Elevation error (°)", "仰角误差 (°)")
+          : t("Azimuth error > 90°", "方位偏差 > 90°"),
+        t("Docker ms/frame", "含容器启动 ms/帧"),
+      ];
+      const body = node("tbody", {});
+      for (const [name, row] of Object.entries(holdout.clip_means)) {
+        body.append(
+          node(
+            "tr",
+            {},
+            node("th", { scope: "row" }, name),
+            ...[
+              fixed(row.raw_rmse_cm),
+              fixed(row.rotation_deg),
+              elevation
+                ? fixed(row.elevation_mae_deg)
+                : fixed(row.azimuth_gt90_pct) + "%",
+              fixed(row.wall_ms_per_frame),
+            ].map((value) => node("td", {}, value)),
+          ),
+        );
+      }
+      table.append(
+        node(
+          "thead",
+          {},
+          node(
+            "tr",
+            {},
+            labels.map((label) => node("th", { scope: "col" }, label)),
+          ),
+        ),
+        body,
+      );
+      note.textContent = t(
+        `${holdout.clips} new synthetic clips, ${holdout.frames} frames, one offline CPU core.`,
+        `${holdout.clips} 段新合成片，共 ${holdout.frames} 帧，单核断网运行。`,
+      );
+    })
+    .catch(() => {
+      note.textContent = t(
+        "Could not load the comparison.",
+        "无法读取留出集对比。",
+      );
+    });
+  return panel;
+}
+
 export function evolutionPanel() {
   const body = node(
     "div",
@@ -345,6 +487,11 @@ export function evolutionPanel() {
     "section",
     { className: "camera-card camera-evolution" },
     node("h2", {}, t("Optimization history", "优化记录")),
+    poseComparison("0.6.0", "./pelvis-reacquire.json", false),
+    poseComparison("0.5.1", "./pelvis-recovery.json", true),
+    poseComparison("0.5.0", "./pelvis-inclination.json", true),
+    poseComparison("0.4.0", "./pelvis-heading.json", false),
+    pelvisTrials(),
     body,
   );
   void fetch("./evolution.json")
