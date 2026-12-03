@@ -336,6 +336,19 @@ try {
     await waitStatus(cancelled, "cancelled");
     assert.equal((await client.post(cancelled + "/retry")).status(), 202);
     await waitStatus(cancelled, "completed");
+    const partial = await uploadPair("cancel-pelvis", frame);
+    await waitStatus(partial, "estimating_pelvis");
+    const groundResponse = await client.get(partial + "/trajectory");
+    assert.equal(groundResponse.status(), 200);
+    const groundBytes = await groundResponse.body();
+    assert.equal((await client.post(partial + "/cancel")).status(), 202);
+    const retained = await waitStatus(partial, "completed");
+    assert.equal(retained.subjectExport, "failed");
+    assert.equal(retained.subjectFailure.detail, "job_cancelled");
+    assert.deepEqual(
+      await (await client.get(partial + "/trajectory")).body(),
+      groundBytes,
+    );
     const broken = await uploadPair("damaged-png", frame.subarray(0, 24));
     const failed = await waitStatus(broken, "failed");
     assert.equal(failed.failure.stage, "tracking");
@@ -352,7 +365,7 @@ try {
           .querySelector(".camera-caption")
           ?.textContent.includes("00000.png"),
       undefined,
-      { timeout: 60000 },
+      { timeout: 180_000 },
     );
     const link = page.locator('a[href$="/trajectory?download=1"]');
     const actual = await (
@@ -365,7 +378,14 @@ try {
       "blender_z_up_camera_to_ground_quaternion_wxyz",
     );
     assert.equal(actual.world.camera_valid.length, paths.length);
-    await page.getByRole("button", { name: "生成相机相对骨盆 JSON" }).click();
+    assert.equal(
+      await page
+        .getByRole("button", {
+          name: /生成相机相对骨盆 JSON|补算历史任务的骨盆轨迹/,
+        })
+        .count(),
+      0,
+    );
     const relative = page.locator('a[href$="/subject?download=1"]');
     await relative.waitFor({ timeout: 60000 });
     const subject = await (
@@ -414,12 +434,19 @@ try {
         document.querySelector(".camera-status")?.textContent === "可下载" &&
         document.querySelector('a[href$="/trajectory?download=1"]') != null,
       basename(video),
-      { timeout: 60000 },
+      { timeout: 180_000 },
     );
     const link = page.locator('a[href$="/trajectory?download=1"]');
     const data = await (
       await context.request.get(await link.evaluate((a) => a.href))
     ).json();
+    const pelvisLink = page.locator('a[href$="/subject?download=1"]');
+    await pelvisLink.waitFor();
+    const pelvis = await (
+      await context.request.get(await pelvisLink.evaluate((a) => a.href))
+    ).json();
+    assert.equal(pelvis.primary_output, "subject_relative");
+    assert.equal(pelvis.frames.length, data.frames.length);
     assert.equal(data.diagnostics.variant, "fixed_ground");
     assert.equal(data.fps, 25);
     assert.equal(data.intrinsics.estimated, true);

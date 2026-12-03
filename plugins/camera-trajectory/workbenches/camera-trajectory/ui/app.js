@@ -16,6 +16,10 @@ const phases = {
   decoding: t("Decoding video", "正在提取视频帧"),
   tracking: t("Tracking on CPU", "正在用 CPU 反求"),
   checking: t("Checking trajectory", "正在校验轨迹"),
+  estimating_pelvis: t(
+    "Estimating camera pose relative to the pelvis",
+    "正在求解相机相对骨盆的轨迹",
+  ),
   exporting: t("Building Blender file", "正在生成 Blender 文件"),
   completed: t("Ready", "可下载"),
   cancelled: t("Cancelled", "已取消"),
@@ -737,7 +741,8 @@ function renderProgress(job) {
     job?.status === "tracking" ||
     job?.status === "decoding" ||
     job?.status === "queued" ||
-    job?.status === "checking";
+    job?.status === "checking" ||
+    job?.status === "estimating_pelvis";
   const running =
     solving ||
     job?.subjectExport === "queued" ||
@@ -911,12 +916,20 @@ function displayMetrics(job) {
     Number.isFinite(n) ? (100 * n).toFixed(0) + "%" : "—";
   const format = (n, amount, unit) =>
     Number.isFinite(n) ? n.toFixed(amount) + " " + unit : "—";
+  const fixed = job.variant === "fixed_ground";
   for (const [label, value] of [
-    [t("CPU per frame", "单帧 CPU"), format(summary.latency_ms, 2, "ms")],
+    [
+      fixed
+        ? t("Ground tracking CPU per frame", "地面求解每帧 CPU")
+        : t("CPU per frame", "单帧 CPU"),
+      format(summary.latency_ms, 2, "ms"),
+    ],
     ...(Number.isFinite(summary.input_to_output_ms)
       ? [
           [
-            t("PNG to JSON per frame", "PNG 到 JSON 每帧耗时"),
+            fixed
+              ? t("PNG to ground JSON per frame", "PNG 到地面 JSON 每帧耗时")
+              : t("PNG to JSON per frame", "PNG 到 JSON 每帧耗时"),
             format(summary.input_to_output_ms, 2, "ms"),
           ],
         ]
@@ -1038,7 +1051,6 @@ function displayMetrics(job) {
         "可信度表示抽样帧对这次焦距估计的支持程度。",
       );
   } else quality.removeAttribute("title");
-  const fixed = job.variant === "fixed_ground";
   if (fixed) {
     const texts =
       summary.world_status !== "observable"
@@ -1059,8 +1071,13 @@ function displayMetrics(job) {
         : "");
   }
   actions.append(
-    link(t("Trajectory JSON", "轨迹 JSON"), job.id, "trajectory?download=1"),
-    link(t("Blender script", "Blender 脚本"), job.id, "script"),
+    link(
+      fixed
+        ? t("Fixed-ground JSON", "固定地面 JSON")
+        : t("Trajectory JSON", "轨迹 JSON"),
+      job.id,
+      "trajectory?download=1",
+    ),
   );
   if (fixed) {
     if (job.subjectExport === "available") {
@@ -1071,12 +1088,19 @@ function displayMetrics(job) {
           "subject?download=1",
         ),
       );
-    } else {
-      const queued = job.subjectExport === "queued";
+    } else if (job.status === "completed" && job.subjectExport !== "queued") {
+      const failed = job.subjectExport === "failed";
+      if (failed) {
+        const notice = hint(
+          t("Pelvis trajectory unavailable.", "骨盆轨迹未生成。"),
+        );
+        if (job.subjectFailure) notice.title = failureText(job.subjectFailure);
+        actions.append(notice);
+      }
       const secondary = button(
-        queued
-          ? t("Estimating pelvis…", "正在估计骨盆…")
-          : t("Generate camera-in-pelvis JSON", "生成相机相对骨盆 JSON"),
+        failed
+          ? t("Retry pelvis tracking", "重试骨盆求解")
+          : t("Add pelvis trajectory to saved job", "补算历史任务的骨盆轨迹"),
         async () => {
           secondary.disabled = true;
           try {
@@ -1088,10 +1112,11 @@ function displayMetrics(job) {
           }
         },
       );
-      secondary.disabled = queued || job.canDelete === false;
+      secondary.disabled = job.canDelete === false;
       actions.append(secondary);
     }
   }
+  actions.append(link(t("Blender script", "Blender 脚本"), job.id, "script"));
   const all = job.blends ?? {};
   const exporting = Object.values(all).includes("queued");
   const worldAvailable =
@@ -1152,6 +1177,7 @@ function failureText(failure) {
     decoding: t("Video decoding", "视频解码"),
     checking: t("Validation", "轨迹校验"),
     export: t("Blender export", "Blender 导出"),
+    pelvis: t("Pelvis tracking", "骨盆求解"),
   };
   return [
     labels[failure.stage],
@@ -1160,7 +1186,7 @@ function failureText(failure) {
       : t(`exit ${failure.exitCode}`, `退出码 ${failure.exitCode}`),
     failure.signal,
     failure.detail === "executable_missing" &&
-    ["decoding", "tracking", "checking"].includes(failure.stage)
+    ["decoding", "tracking", "checking", "pelvis"].includes(failure.stage)
       ? t(
           "Check the Python executable on the server.",
           "请检查服务端的 Python 路径。",
@@ -1249,6 +1275,7 @@ function render() {
     job?.status,
     JSON.stringify(job?.blends),
     job?.subjectExport,
+    job?.canDelete,
     runtime?.blender?.version,
   ].join("/");
   if (metricsRevision !== metricsKey) {
@@ -1274,7 +1301,8 @@ function render() {
             };
         worldData = worldPreview(result);
         worldCheck.update(result);
-        selectPelvis.hidden = fixed && job.subjectExport !== "available";
+        const latest = jobs.find((entry) => entry.id === job.id) ?? job;
+        selectPelvis.hidden = fixed && latest.subjectExport !== "available";
         selectWorld.textContent = fixed
           ? t("Fixed ground", "固定地面系")
           : worldData?.standingGround
@@ -1290,7 +1318,7 @@ function render() {
             (Boolean(worldData) &&
               result.primary_output !== "subject_relative"),
         );
-        displayMetrics(job);
+        displayMetrics(latest);
       })
       .catch(() => {
         if (version === requestVersion) loaded = null;

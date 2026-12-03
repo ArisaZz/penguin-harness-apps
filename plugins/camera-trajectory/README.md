@@ -4,11 +4,11 @@
 
 New jobs track the camera in a fixed ground frame from video or calibrated PNGs on a local CPU. The origin is the first supported camera projected onto the floor. Z points upward.
 
-## Fixed-ground tracking (0.9.0)
+## Fixed-ground tracking (0.9.1)
 
 Use automatic registration for square tiles, pavement directions or floor parallax verified against scene verticals. Enter a known square tile size or mark a rectangle on the first frame and enter its two measured side lengths for metric scale. Without a measurement, distances use relative units. Unsupported frames carry null poses. The default JSON and Blender export use the same ground camera. Blender uses the longest contiguous supported span.
 
-Generate the camera-in-pelvis JSON on demand under **Checks and export**. It includes the pelvis in ground coordinates where metric support is available. Elsewhere the relative result uses a camera-space subject estimate. Existing jobs keep their original conventions.
+**Track camera** generates both the fixed-ground JSON and the camera-in-pelvis JSON in one job. Download them under **Checks and export**. Ground playback is available during pelvis tracking. A failed pelvis stage can be retried separately, and saved 0.9.0 jobs can add the pelvis result on request. It includes the pelvis in ground coordinates where metric support is available. Elsewhere the relative result uses a camera-space subject estimate. Existing jobs keep their original conventions.
 
 ## Install
 

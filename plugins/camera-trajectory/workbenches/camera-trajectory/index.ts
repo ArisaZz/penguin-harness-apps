@@ -48,6 +48,7 @@ type Status =
   | "decoding"
   | "tracking"
   | "checking"
+  | "estimating_pelvis"
   | "exporting"
   | "completed"
   | "cancelled"
@@ -114,6 +115,7 @@ interface Job {
   failure?: Failure;
   exportFailure?: Failure;
   subjectExport?: BlendStatus;
+  subjectFailure?: Failure;
   canCancel?: boolean;
   canDelete?: boolean;
   progress?: Progress;
@@ -245,7 +247,8 @@ async function sendFile(
 }
 
 type Failure = {
-  stage: "environment" | "decoding" | "tracking" | "checking" | "export";
+  stage:
+    "environment" | "decoding" | "tracking" | "checking" | "export" | "pelvis";
   detail: string;
   exitCode?: number;
   signal?: string;
@@ -321,6 +324,7 @@ export default {
 
         async function find(id: string): Promise<Job | undefined> {
           if (!idPattern.test(id)) return;
+          const ownedBeforeRead = owned.has(id);
           try {
             if (!(await lstat(jobDir(id))).isDirectory()) return;
             const {
@@ -342,6 +346,8 @@ export default {
                 subject: blend ?? "absent",
               },
             };
+            // A worker can atomically replace job.json and finish while the old file is open.
+            if (ownedBeforeRead && !owned.has(id)) return find(id);
             if (
               job.id !== id ||
               (job.container !== "png" && !Object.hasOwn(media, job.container))
@@ -351,8 +357,12 @@ export default {
               !owned.has(id) &&
               !["completed", "failed", "cancelled"].includes(job.status)
             ) {
-              job.status = "failed";
-              job.error = "interrupted";
+              if (job.status === "estimating_pelvis" && job.summary) {
+                job.status = "completed";
+              } else {
+                job.status = "failed";
+                job.error = "interrupted";
+              }
             }
             const interrupted = blendModes.find(
               (mode) => job.blends[mode] === "queued",
@@ -363,7 +373,7 @@ export default {
             }
             if (!owned.has(id) && job.subjectExport === "queued") {
               job.subjectExport = "failed";
-              job.blendError = "interrupted";
+              job.subjectFailure = { stage: "pelvis", detail: "interrupted" };
             }
             return {
               ...job,
@@ -525,11 +535,11 @@ export default {
             job.subjectExport = "available";
           } catch (error) {
             job.subjectExport = "failed";
-            job.exportFailure = failure("export", error);
-            job.blendError = cancelled()
-              ? "job_cancelled"
-              : job.exportFailure.detail;
+            job.subjectFailure = cancelled()
+              ? { stage: "pelvis", detail: "job_cancelled" }
+              : failure("pelvis", error);
           }
+          job.status = "completed";
           await save(job);
         }
 
@@ -614,13 +624,20 @@ export default {
               ...JSON.parse(validated.stdout),
               input_to_output_ms: timing.input_to_output_ms,
             };
-            job.status = "completed";
+            if (job.variant === "fixed_ground") {
+              job.status = "estimating_pelvis";
+              job.subjectExport = "queued";
+              progress.tracking = null;
+            } else {
+              job.status = "completed";
+            }
           } catch (error) {
             job.status = cancelled() ? "cancelled" : "failed";
             job.failure = failure(stage, error);
             job.error = cancelled() ? "job_cancelled" : job.failure.detail;
           }
           await save(job);
+          if (job.status === "estimating_pelvis") await exportSubject(job);
         }
 
         async function work() {
@@ -981,7 +998,10 @@ export default {
               const [work] = queue.splice(index, 1);
               if (work.relativeOnly) {
                 work.job.subjectExport = "failed";
-                work.job.blendError = "job_cancelled";
+                work.job.subjectFailure = {
+                  stage: "pelvis",
+                  detail: "job_cancelled",
+                };
               } else if (work.mode) {
                 work.job.blends[work.mode] = "failed";
                 work.job.blendError = "job_cancelled";
@@ -1038,6 +1058,7 @@ export default {
               return { status: 429, body: { error: "queue_full" } };
             owned.add(id);
             job.subjectExport = "queued";
+            delete job.subjectFailure;
             delete job.blendError;
             delete job.exportFailure;
             await save(job).catch((error) => {
