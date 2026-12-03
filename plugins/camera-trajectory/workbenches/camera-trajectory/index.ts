@@ -69,7 +69,7 @@ function blendFile(mode: BlendMode) {
 
 interface Summary {
   frames: number;
-  primary_output?: "world" | "subject_relative";
+  primary_output?: "world" | "subject_relative" | "fixed_ground";
   world_status?: "observable" | "unobservable";
   fps: number;
   duration_s: number;
@@ -113,12 +113,13 @@ interface Job {
   blendError?: string;
   failure?: Failure;
   exportFailure?: Failure;
+  subjectExport?: BlendStatus;
   canCancel?: boolean;
   canDelete?: boolean;
   progress?: Progress;
 }
 
-type Work = { job: Job; mode?: BlendMode };
+type Work = { job: Job; mode?: BlendMode; relativeOnly?: boolean };
 type Progress = { export?: number | null; tracking?: number | null };
 
 type Upload = {
@@ -360,6 +361,10 @@ export default {
               job.blends[interrupted] = "failed";
               job.blendError = "interrupted";
             }
+            if (!owned.has(id) && job.subjectExport === "queued") {
+              job.subjectExport = "failed";
+              job.blendError = "interrupted";
+            }
             return {
               ...job,
               canDelete: !owned.has(id) && !uploads.has(id),
@@ -423,7 +428,11 @@ export default {
           );
         }
 
-        function blendCommand(dir: string, mode: BlendMode): Command {
+        function blendCommand(
+          dir: string,
+          mode: BlendMode,
+          relativeFile: boolean,
+        ): Command {
           return [
             runtime.blender(),
             "-b",
@@ -435,7 +444,10 @@ export default {
             path.join(tools, "blender_export.py"),
             "--",
             "--trajectory",
-            path.join(dir, "trajectory.json"),
+            path.join(
+              dir,
+              relativeFile ? "subject-trajectory.json" : "trajectory.json",
+            ),
             "--mode",
             mode,
             "--blend",
@@ -461,11 +473,58 @@ export default {
           await save(job);
           try {
             progress.export = 0;
-            await command(blendCommand(dir, mode), dir);
+            await command(
+              blendCommand(
+                dir,
+                mode,
+                mode === "subject" && job.variant === "fixed_ground",
+              ),
+              dir,
+            );
             await localArtifact(path.join(dir, blendFile(mode)));
             job.blends[mode] = "available";
           } catch (error) {
             job.blends[mode] = "failed";
+            job.exportFailure = failure("export", error);
+            job.blendError = cancelled()
+              ? "job_cancelled"
+              : job.exportFailure.detail;
+          }
+          await save(job);
+        }
+
+        async function exportSubject(job: Job) {
+          const dir = jobDir(job.id);
+          const output = path.join(dir, "subject-trajectory.json");
+          try {
+            await command(
+              [
+                runtime.python(),
+                path.join(tools, "ground_solver.py"),
+                "--images",
+                path.join(dir, "images"),
+                "--intrinsics",
+                path.join(dir, "intrinsics.json"),
+                "--subject-from",
+                path.join(dir, "trajectory.json"),
+                "--out",
+                output,
+                "--progress",
+              ],
+              dir,
+              Math.max(180_000, 30_000 + (job.frameCount ?? maxFrames) * 1000),
+            );
+            await command(
+              [
+                runtime.python(),
+                path.join(tools, "verify_trajectory.py"),
+                output,
+              ],
+              dir,
+            );
+            job.subjectExport = "available";
+          } catch (error) {
+            job.subjectExport = "failed";
             job.exportFailure = failure("export", error);
             job.blendError = cancelled()
               ? "job_cancelled"
@@ -520,7 +579,18 @@ export default {
             const tracking = await command(
               [
                 python,
-                path.join(tools, "pelvis_solver.py"),
+                path.join(
+                  tools,
+                  job.variant === "fixed_ground"
+                    ? "ground_solver.py"
+                    : "pelvis_solver.py",
+                ),
+                ...(existsSync(path.join(dir, "ground-calibration.json"))
+                  ? [
+                      "--ground-calibration",
+                      path.join(dir, "ground-calibration.json"),
+                    ]
+                  : []),
                 "--images",
                 path.join(dir, "images"),
                 "--intrinsics",
@@ -563,7 +633,8 @@ export default {
               progress = {};
               controller = new AbortController();
               try {
-                if (next.mode) await exportBlend(next.job, next.mode);
+                if (next.relativeOnly) await exportSubject(next.job);
+                else if (next.mode) await exportBlend(next.job, next.mode);
                 else await solve(next.job);
               } catch (error) {
                 host.log("Camera trajectory worker: " + describe(error));
@@ -656,7 +727,8 @@ export default {
               createdAt: new Date().toISOString(),
               name: name || "PNG sequence",
               container: video ? (ext as Container) : "png",
-              variant: "pelvis",
+              variant: "fixed_ground",
+              subjectExport: "absent",
               ...(video ? { videoUpload: true } : { frameCount: expected }),
               height: 1.65,
               status: "queued",
@@ -776,6 +848,56 @@ export default {
               return { status: 405, body: { error: "method_not_allowed" } };
             if (upload.next !== upload.expected)
               return { status: 400, body: { error: "invalid_sequence" } };
+            if (request.body != null || request.bytes?.length) {
+              try {
+                if ((request.bytes?.length ?? 0) > 4096) throw new Error();
+                const options = request.bytes?.length
+                  ? JSON.parse(new TextDecoder().decode(request.bytes))
+                  : request.body;
+                if (options?.ground_calibration !== undefined) {
+                  const spec = options.ground_calibration;
+                  const positive = (n: unknown) =>
+                    typeof n === "number" && Number.isFinite(n) && n > 0;
+                  const rectangle =
+                    Array.isArray(spec?.corners) &&
+                    spec.corners.length === 4 &&
+                    spec.corners.every(
+                      (p: unknown) =>
+                        Array.isArray(p) &&
+                        p.length === 2 &&
+                        p.every(
+                          (n: unknown) =>
+                            typeof n === "number" &&
+                            Number.isFinite(n) &&
+                            n >= 0 &&
+                            n <= 1,
+                        ),
+                    ) &&
+                    positive(spec.width_m) &&
+                    positive(spec.depth_m);
+                  if (
+                    !(rectangle || positive(spec?.tile_size_m)) ||
+                    (rectangle && spec.tile_size_m !== undefined)
+                  )
+                    throw new Error();
+                  await atomicJson(
+                    path.join(dir, "ground-calibration.json"),
+                    rectangle
+                      ? {
+                          corners: spec.corners,
+                          width_m: spec.width_m,
+                          depth_m: spec.depth_m,
+                        }
+                      : { tile_size_m: spec.tile_size_m },
+                  );
+                }
+              } catch {
+                return {
+                  status: 400,
+                  body: { error: "invalid_ground_calibration" },
+                };
+              }
+            }
             owned.add(job.id);
             try {
               await save(job);
@@ -857,7 +979,10 @@ export default {
             const index = queue.findIndex((work) => work.job.id === id);
             if (index >= 0) {
               const [work] = queue.splice(index, 1);
-              if (work.mode) {
+              if (work.relativeOnly) {
+                work.job.subjectExport = "failed";
+                work.job.blendError = "job_cancelled";
+              } else if (work.mode) {
                 work.job.blends[work.mode] = "failed";
                 work.job.blendError = "job_cancelled";
               } else {
@@ -878,7 +1003,7 @@ export default {
           }
           if (artifact === "retry" && request.method === "POST") {
             if (
-              job.variant !== "pelvis" ||
+              (job.variant !== "pelvis" && job.variant !== "fixed_ground") ||
               (job.container !== "png" && !job.videoUpload) ||
               !["cancelled", "failed"].includes(job.status) ||
               owned.has(id)
@@ -901,6 +1026,28 @@ export default {
             void work();
             return { status: 202, body: answer };
           }
+          if (
+            artifact === "subject" &&
+            request.method === "POST" &&
+            job.variant === "fixed_ground"
+          ) {
+            if (job.status !== "completed" || owned.has(id))
+              return { status: 409, body: { error: "job_busy" } };
+            if (job.subjectExport === "available") return { body: job };
+            if (disposed || uploads.size + owned.size >= 5)
+              return { status: 429, body: { error: "queue_full" } };
+            owned.add(id);
+            job.subjectExport = "queued";
+            delete job.blendError;
+            delete job.exportFailure;
+            await save(job).catch((error) => {
+              owned.delete(id);
+              throw error;
+            });
+            queue.push({ job, relativeOnly: true });
+            void work();
+            return { status: 202, body: { ...job } };
+          }
           if (artifact === "blend" && request.method === "POST") {
             const mode = readBlendMode(request.query.mode, job.summary);
             if (!mode)
@@ -909,6 +1056,15 @@ export default {
               return { status: 409, body: { error: "executable_missing" } };
             if (job.status !== "completed" || owned.has(id))
               return { status: 409, body: { error: "job_busy" } };
+            if (
+              mode === "subject" &&
+              job.variant === "fixed_ground" &&
+              job.subjectExport !== "available"
+            )
+              return {
+                status: 409,
+                body: { error: "subject_export_required" },
+              };
             if (mode === "world") {
               let worldStatus = job.summary?.world_status;
               if (worldStatus === undefined) {
@@ -966,6 +1122,20 @@ export default {
             );
           }
           if (!job.summary) return { status: 409, body: { error: "job_busy" } };
+          if (
+            artifact === "subject" &&
+            job.variant === "fixed_ground" &&
+            job.subjectExport === "available"
+          ) {
+            return sendFile(
+              path.join(dir, "subject-trajectory.json"),
+              "application/json",
+              request,
+              request.query.download === "1"
+                ? "subject-trajectory.json"
+                : undefined,
+            );
+          }
           if (artifact === "trajectory") {
             return sendFile(
               path.join(dir, "trajectory.json"),

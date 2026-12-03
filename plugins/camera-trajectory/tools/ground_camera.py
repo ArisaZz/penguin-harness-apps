@@ -95,6 +95,10 @@ def view(path, frame, k, size, height, conservative=False):
                 or frame.get("sole_search_hint")
             ) and frame.get("occlusion_bridged") is not True:
                 hip = center
+    return View(frame["frame"], gray, mask, distributed_corners(gray, mask), hip)
+
+
+def distributed_corners(gray, mask):
     # Spread corners spatially; a moving figure or one small textured object
     # should not outvote the entire scene when the projected subject mask is weak.
     points = []
@@ -110,9 +114,7 @@ def view(path, frame, k, size, height, conservative=False):
             )
             if corners is not None:
                 points.extend(corners[:, 0] + [xa, ya])
-    return View(
-        frame["frame"], gray, mask, np.asarray(points, np.float32).reshape(-1, 2), hip
-    )
+    return np.asarray(points, np.float32).reshape(-1, 2)
 
 
 def matches(before, after, carry):
@@ -120,11 +122,18 @@ def matches(before, after, carry):
     keep = np.ones(len(before.points), bool)
     keep[fresh] = False
     p = np.vstack((carry[:140], before.points[keep])).astype(np.float32)
+    q, good = flow_points(before, after, p)
+    return p[good], q[good]
+
+
+def flow_points(before, after, p, predicted=None):
     if not len(p):
-        return p, p
+        return p, np.zeros(0, bool)
     cfg = {"winSize": (19, 19), "maxLevel": 3}
-    q, ok, error = cv2.calcOpticalFlowPyrLK(before.gray, after.gray, p, None, **cfg)
-    back, reverse, _ = cv2.calcOpticalFlowPyrLK(after.gray, before.gray, q, None, **cfg)
+    if predicted is not None:
+        cfg = {"winSize": (13, 13), "maxLevel": 1, "flags": cv2.OPTFLOW_USE_INITIAL_FLOW}
+    q, ok, error = cv2.calcOpticalFlowPyrLK(before.gray, after.gray, p, predicted, **cfg)
+    back, reverse, _ = cv2.calcOpticalFlowPyrLK(after.gray, before.gray, q, p.copy() if predicted is not None else None, **cfg)
     h, w = before.gray.shape
     good = (ok[:, 0] & reverse[:, 0]).astype(bool) & (error[:, 0] < 26)
     good &= np.linalg.norm(back - p, axis=1) < 0.85
@@ -137,7 +146,7 @@ def matches(before, after, carry):
             & (y < h - 2)
             & (mask[np.clip(y, 0, h - 1), np.clip(x, 0, w - 1)] > 0)
         )
-    return p[good], q[good]
+    return q, good
 
 
 def fixed_background(reference, current):

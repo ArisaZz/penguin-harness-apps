@@ -171,7 +171,10 @@ def world_export_indices(positions):
 
 
 def build(payload,profile,progress=False,*,mode="world"):
-    if payload.get("coordinate_system")!="blender_z_up_camera_to_subject_root_quaternion_wxyz":
+    ground = payload.get("primary_output") == "fixed_ground"
+    if ground and (mode != "world" or payload.get("coordinate_system") != "blender_z_up_camera_to_ground_quaternion_wxyz"):
+        raise ValueError("Use the separately exported subject trajectory for subject mode")
+    if not ground and payload.get("coordinate_system")!="blender_z_up_camera_to_subject_root_quaternion_wxyz":
         raise ValueError("Unsupported trajectory convention")
     frames = payload["frames"]
     if mode == "world":

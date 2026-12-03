@@ -38,6 +38,7 @@ export function worldPreview(data) {
       subjectPosition: world.subject_positions?.[i],
     })),
     isWorld: true,
+    fixedGround: data.primary_output === "fixed_ground",
     standingGround: world.frame0_anchor?.origin === "ground_contact_pair",
     hasSubject: Boolean(world.subject_positions),
     relativeScale: world.unit === "relative",
@@ -164,6 +165,11 @@ export function unavailableWorld(data) {
       "This saved job contains only subject-relative poses.",
       "这份历史任务仅保存了相对人物的位姿。",
     );
+  if (data.primary_output === "fixed_ground")
+    return t(
+      "No supported ground poses for this shot.",
+      "本片没有可靠的地面位姿。",
+    );
   const d = world.diagnostics;
   const reasons =
     world.reason_codes ??
@@ -209,15 +215,21 @@ export function worldDiagnostics(seek) {
       const rows = [
         [
           t("Supported camera frames", "有背景支持的机位帧"),
-          percent(d.metric_coverage),
+          percent(d.pose_coverage ?? d.metric_coverage),
         ],
         [
           t("Registered floor keyframes", "成功定位地面的关键帧"),
           percent(d.ground_coverage),
         ],
         [
-          t("Standing contact interval", "站立原点观测区间"),
-          support ? support.join(" – ") : "—",
+          data.primary_output === "fixed_ground"
+            ? t("Ground anchor frame", "地面锚定帧")
+            : t("Standing contact interval", "站立原点观测区间"),
+          data.primary_output === "fixed_ground"
+            ? String(data.world.frame0_anchor?.frame ?? "—")
+            : support
+              ? support.join(" – ")
+              : "—",
         ],
         [
           t("Background residual P90", "背景残差 P90"),
@@ -252,7 +264,7 @@ export function worldDiagnostics(seek) {
           ? [
               [
                 t("Connected pose coverage", "可连接位姿覆盖"),
-                percent(d.metric_coverage),
+                percent(d.pose_coverage ?? d.metric_coverage),
               ],
             ]
           : []),

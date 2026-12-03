@@ -25,7 +25,7 @@ def score(data, truth=None):
         "valid": len(valid),
         "unit": w["unit"],
         "state": w["motion_state"],
-        "origin": w.get("frame0_anchor", {}).get("origin"),
+        "origin": (w.get("frame0_anchor") or {}).get("origin"),
         "ground_ms": w["diagnostics"]["latency_ms"],
         "total_ms": data["diagnostics"]["latency_ms"],
     }
@@ -64,13 +64,18 @@ def score(data, truth=None):
             100 * np.sqrt(np.mean(np.sum((pr - gt_delta) ** 2, axis=1)))
         )
         anchor = truth["frames"][w["frame0_anchor"]["frame"]]
-        if "world_soles_on_floor" in anchor:
+        fixed_ground = w["frame0_anchor"]["origin"] == "camera_projection_on_fixed_floor"
+        if fixed_ground or "world_soles_on_floor" in anchor:
             vertical = np.array([0, 0, 1])
             forward = -rotation(anchor["world_camera"]["quaternion"])[:, 2]
             forward[2] = 0
             forward /= np.linalg.norm(forward)
             axes = np.stack([np.cross(forward, vertical), forward, vertical])
-            origin = np.mean(anchor["world_soles_on_floor"], axis=0)
+            if fixed_ground:
+                origin = np.array(anchor["world_camera"]["position"])
+                origin[2] = 0.0  # The evaluated Blender stage lies at Z=0.
+            else:
+                origin = np.mean(anchor["world_soles_on_floor"], axis=0)
             target = (gt - origin) @ axes.T
             result["ground_raw_rmse_cm"] = float(
                 100 * np.sqrt(np.mean(np.sum((p - target) ** 2, axis=1)))

@@ -56,6 +56,8 @@ for (const file of [
   "scene_vertical.py",
   "background_motion.py",
   "ground_camera.py",
+  "fixed_floor.py",
+  "ground_solver.py",
   "ground_fusion.py",
   "registered_subject.py",
   "world_motion.py",

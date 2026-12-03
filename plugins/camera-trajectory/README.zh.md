@@ -2,17 +2,15 @@
 
 [English](README.md)
 
-工作台接受视频，也接受带固定相机内参的 PNG 序列，在本地 CPU 上估计相机相对于每帧人物骨盆的六自由度位姿。历史视频和 PNG 任务可继续回放。当前模型针对 Blender Workbench 合成人物。
+新任务使用固定地面作为相机参考系，在本地 CPU 上处理视频或标定 PNG 序列。地面原点取首个有效相机中心在地面上的投影，Z 轴向上。人物移动、转身或离开画面都不会重新定义坐标轴。
 
-## 地面辅助骨盆求解（0.8.4）
+## 使用固定地面（0.9.0）
 
-侧向跟拍时，求解器会把估计的骨盆位置投回原图，并与原图、镜像中都能辨认的双髋中点对照。如果偏差持续存在，就用可见的髋部校正位置，并用多帧肩髋观测复核朝向。短暂缺测的髋部位置会标为预测。
+「地面标定」默认自动识别方砖、铺装边线或具有可验证视差的地面。「已知方砖边长」可为方格地面提供米制尺度。普通地面可选择「标定地面矩形」，在首帧沿边依次点四角，输入相邻两条边的实测米数。只输入视频时的焦距为估计值。
 
-整幅画面的估计多次偏离横穿人物时，求解器会先对齐背景，找出相对背景移动的区域，再在原图和镜像中检查肩、髋关键点。只有同一人的躯干能连续跟踪时才启用这条轨迹。遮挡期间继续逐帧输出，并标明哪些位置来自预测。肩髋朝向另行核验，需要相邻时刻的观测支持。缺少朝向观测时，沿用邻近的可靠朝向或在两次可靠朝向之间插值，背景支持的镜头转动仍计入相对轨迹。
+主 JSON 的 `primary_output` 为 `fixed_ground`。根级 `frames` 逐帧存储相机在地面系的位置及 wxyz 四元数。单位见 `unit`，缺少实测尺寸时为相对单位。关键帧、短间隔插值、缺测分别标为 `observed`、`interpolated`、`missing`。地面定位失败时位姿为空。Blender 默认导出最长连续有效区间。
 
-新任务默认回放和导出 JSON 根级 `frames` 的骨盆相对位姿。求解时先用背景估计镜头转向，在补偿镜头转动后校正人体的帧间抖动。如果方格地面和双脚连续站稳至少 0.4 秒提供了尺度，还会沿地面定位躯干，在原图重新测量骨盆位置和人体朝向。脚下原点取首次站立时两脚的中点。人物此后可以移动、转身或下蹲。`world` 保留独立的场景机位供切换复核。
-
-其余有可靠背景的片段显示「世界系」，以首个受支持的机位为原点，单位为相对单位。缺测帧的机位为 `null`，Blender 导出使用最长连续片段。场景轨迹和骨盆轨迹都可在同一任务中复核。运行 `python evaluation/score_ground.py trajectory.json --truth truth.json` 可按 Blender 世界真值评分。[本轮实验与结果](docs/standing-ground.zh.md)
+在「自检与导出」点击「生成相机相对骨盆 JSON」可另外得到文档所需的人体相对轨迹。米制地面有效时，两套位姿在同一地面系中换算。地面缺测或只有相对尺度时，使用相机坐标中的人体估计，并在 `relative_pose_source` 中标明。之后可以切换回放或导出骨盆版本的 Blender 动画。历史任务沿用创建时的坐标约定。
 
 ## 安装
 
@@ -43,18 +41,16 @@
 在插件目录运行以下命令。第一次构建会安装依赖，之后推理可完全断网。将 `/data/shot` 换成输入目录，内含 `images/` 和 `intrinsics.json`。
 
 ```bash
-docker build -t penguin-camera-pelvis tools
+docker build -t penguin-camera-ground tools
 mkdir -p output
 docker run --rm --network none --user "$(id -u):$(id -g)" \
   -v /data/shot/images:/input/images:ro \
   -v /data/shot/intrinsics.json:/input/intrinsics.json:ro \
-  -v "$PWD/output:/output" penguin-camera-pelvis \
+  -v "$PWD/output:/output" penguin-camera-ground \
   --images /input/images --intrinsics /input/intrinsics.json --out /output/trajectory.json
 ```
 
-已下载随附镜像归档时，可执行 `zstd -dc penguin-camera-pelvis-0.6.0.docker.tar.zst | docker load`，并在上述运行命令中使用镜像名 `penguin-camera-pelvis:0.6.0`。
-
-本机命令为 `python tools/pelvis_solver.py --images /data/shot/images --intrinsics /data/shot/intrinsics.json --out output/trajectory.json`。输出按帧给出米制相机位置和 `(qw,qx,qy,qz)` 单位四元数。骨盆局部轴随人物转身和倾斜，直立时 +X 朝人物左侧、−Y 朝人物前方、+Z 朝头顶。相机沿自身 −Z 观察。人体尺度来自固定的 1.65 m 素模先验。可在 `frames[].observation` 查看观测、中断预测和恢复状态，置信不足的整段会报告失败。视频与 PNG 入口默认使用 `anatomical`。它在原图与镜像中核对同一人的左右髋和肩，结合骨盆到相机的视线估计有符号的水平方位。连续观测用于约束转向，短缺口使用邻近观测，长缺口降低其权重。逐帧的 `anatomical_heading_observed` 表示取得了镜像一致的观测，`anatomical_heading_weight` 表示局部拟合的支持度，`anatomical_heading_adjustment_deg` 表示融合后相对头部阶段的有符号角度变化。可用 `--variant headvote` 复测 0.7.1。每帧的 `pelvis_occlusion_score` 表示图像显示骨盆被遮挡的程度，`occlusion_bridged` 标记借助前后可见片段插值恢复的帧。可用 `occlusion_recovery` 和 `occlusion_bracket_s` 查看恢复方式与两侧锚点的时间间隔。`head_heading_support` 给出当前帧头部观测的支持度，`head_heading_adjustment_deg` 为实际施加的有符号水平角修正。选择 `--variant arcs` 可复测 0.5.1，`--variant anchors` 可复测 0.5.0，`--variant motion` 可复测 0.4.0，`--variant detail` 可复测 0.3.0。逐片误差与单核耗时见[遮挡后朝向专项与标准留出实测](docs/pelvis-reacquire.zh.md)。原始五轮取舍见[0.3.0 实测报告](docs/pelvis-evaluation.zh.md)。
+本机运行 `python tools/ground_solver.py --images /data/shot/images --intrinsics /data/shot/intrinsics.json --out output/trajectory.json`。可用 `--ground-calibration floor.json` 指定标定。方砖文件包含 `tile_size_m`；矩形文件包含四个按边缘顺序排列的归一化图像点 `corners`、第一条边长 `width_m` 和第二条边长 `depth_m`。使用同一输入，增加 `--subject-from output/trajectory.json` 并将 `--out` 指向单独的骨盆 JSON，可重建相机相对骨盆的位姿。
 
 ## 回放与导出
 
@@ -70,4 +66,4 @@ blender -b --python-exit-code 1 -P tools/blender_export.py -- \
   --mode world --trajectory /path/to/trajectory.json --blend /path/to/camera-world.blend
 ```
 
-相对人物动画使用 `--mode subject`。旧求解器的评测结果见[历史核验记录](docs/reference-audit.md)。
+相对人物动画使用下载的 `subject-trajectory.json` 和 `--mode subject`。旧求解器的评测结果见[历史核验记录](docs/reference-audit.md)。

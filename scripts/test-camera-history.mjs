@@ -359,26 +359,38 @@ try {
       await context.request.get(await link.evaluate((a) => a.href))
     ).json();
     assert.equal(actual.frames.length, paths.length);
-    assert.equal(actual.diagnostics.variant, "anatomical");
+    assert.equal(actual.primary_output, "fixed_ground");
+    assert.equal(
+      actual.coordinate_system,
+      "blender_z_up_camera_to_ground_quaternion_wxyz",
+    );
+    assert.equal(actual.world.camera_valid.length, paths.length);
+    await page.getByRole("button", { name: "生成相机相对骨盆 JSON" }).click();
+    const relative = page.locator('a[href$="/subject?download=1"]');
+    await relative.waitFor({ timeout: 60000 });
+    const subject = await (
+      await client.get(await relative.evaluate((a) => a.href))
+    ).json();
+    assert.equal(subject.diagnostics.variant, "anatomical");
     assert.ok(
-      actual.frames.every(
+      subject.frames.every(
         (frame) =>
           Number.isFinite(frame.head_heading_support) &&
           Number.isFinite(frame.head_heading_adjustment_deg),
       ),
     );
     assert.ok(
-      actual.frames.every(
+      subject.frames.every(
         (frame) => typeof frame.occlusion_recovery === "string",
       ),
     );
     assert.ok(
-      actual.frames.every(
+      subject.frames.every(
         (frame) => typeof frame.occlusion_bridged === "boolean",
       ),
     );
     assert.equal(
-      actual.coordinate_system,
+      subject.coordinate_system,
       "blender_z_up_camera_to_subject_root_quaternion_wxyz",
     );
     if (env.blender.version) {
@@ -408,7 +420,7 @@ try {
     const data = await (
       await context.request.get(await link.evaluate((a) => a.href))
     ).json();
-    assert.equal(data.diagnostics.variant, "anatomical");
+    assert.equal(data.diagnostics.variant, "fixed_ground");
     assert.equal(data.fps, 25);
     assert.equal(data.intrinsics.estimated, true);
     assert.ok(data.frames.length >= 2);
@@ -452,7 +464,12 @@ try {
       await page.getByRole("button", { name: "暂停", exact: true }).click();
     assert.ok(await videoPlayer.isHidden());
     await page
-      .getByText("长边视角按 60° 估算，机位距离为近似值。", { exact: true })
+      .getByText(
+        data.world.status === "observable"
+          ? "地面已定位，距离采用相对单位。 内参为估计值。"
+          : "地面未能定位。 内参为估计值。",
+        { exact: true },
+      )
       .waitFor();
   }
   // All tasks in this test live under the temporary workbench data root.

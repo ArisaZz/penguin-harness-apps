@@ -2,15 +2,13 @@
 
 [简体中文](README.zh.md)
 
-Track a single Blender-rendered subject from video or from a PNG sequence with known intrinsics on a local CPU. The workbench also replays saved video and PNG jobs and exports their animation.
+New jobs track the camera in a fixed ground frame from video or calibrated PNGs on a local CPU. The origin is the first supported camera projected onto the floor. Z points upward.
 
-## Ground-assisted pelvis tracking (0.8.4)
+## Fixed-ground tracking (0.9.0)
 
-During a side-follow shot, the solver compares the projected pelvis with hips detected in both the image and its mirror. A persistent offset triggers a position correction from visible hips. Repeated shoulder and hip observations can also restore the anatomical heading estimate. Interpolated hip positions are marked as predicted.
+Use automatic registration for square tiles, pavement directions or floor parallax verified against scene verticals. Enter a known square tile size or mark a rectangle on the first frame and enter its two measured side lengths for metric scale. Without a measurement, distances use relative units. Unsupported frames carry null poses. The default JSON and Blender export use the same ground camera. Blender uses the longest contiguous supported span.
 
-When the full-image estimate misses a person crossing the frame, the solver checks movement against an aligned background and measures the shoulders and hips in the original and mirrored images. It requires a continuous subject track and labels poses between measurements as predicted. A torso heading also needs support at a separate instant. Missing headings follow the measured camera rotation and the nearest supported body orientations.
-
-New jobs open in the pelvis-relative view and export the per-frame poses in `frames`. Background rotation stabilizes the subject observations across frames. When a registered floor and two stationary soles establish metric scale, projected floor points guide a fresh torso measurement. The fitted hip and signed body heading refine the pelvis-relative poses. The scene trajectory remains available in `world`, with a relative scale when metric registration is unavailable. Run the same clip with `--fusion off`, `--fusion background` and `--fusion ground` to compare the stages. [Validation results](docs/standing-ground.zh.md)
+Generate the camera-in-pelvis JSON on demand under **Checks and export**. It includes the pelvis in ground coordinates where metric support is available. Elsewhere the relative result uses a camera-space subject estimate. Existing jobs keep their original conventions.
 
 ## Install
 
@@ -33,11 +31,11 @@ Install `tools/requirements.txt` in a Python 3.11 environment and set `PENGUIN_C
 A calibration file contains `width`, `height`, `fx`, `fy`, `cx`, `cy` in pixels, and optional `fps` (default 25). Run from the plugin directory:
 
 ```bash
-python tools/pelvis_solver.py --images /data/shot/images \
+python tools/ground_solver.py --images /data/shot/images \
   --intrinsics /data/shot/intrinsics.json --out output/trajectory.json
 ```
 
-Each frame contains the camera center in meters and a unit quaternion in wxyz order in the moving pelvis frame. At rest +X points to the subject’s left, −Y forward and +Z upward. The camera looks along its own −Z. Scale uses a fixed 1.65 m anthropometric prior. The default solver `anatomical` estimates signed azimuth from hips, shoulders and the camera ray. It checks the same person in the original and mirrored image and fits repeated observations over time. Each frame records mirror agreement (`anatomical_heading_observed`), local support (`anatomical_heading_weight`) and the signed adjustment after the head stage (`anatomical_heading_adjustment_deg`). Short gaps can use nearby measurements. Long gaps lose anatomical support. Select `--variant headvote` to reproduce 0.7.1. It estimates pelvis tilt from calibrated images and uses visible poses around an occlusion. Each frame includes an occlusion score and a flag for interpolated occlusion recovery. The per-frame recovery status and anchor interval identify interpolated or unbracketed estimates. The output includes the image support for the head-based estimate and its signed adjustment in degrees. Select `--variant arcs` for 0.5.1, `--variant anchors` for 0.5.0, `--variant motion` for 0.4.0 or `--variant detail` for 0.3.0. See the [offline Docker example](README.zh.md) and [0.6.0 paired results after occlusion](docs/pelvis-reacquire.zh.md).
+In the separately generated camera-in-pelvis JSON, each frame contains the camera center in meters and a unit quaternion in wxyz order in the moving pelvis frame. At rest +X points to the subject’s left, −Y forward and +Z upward. The camera looks along its own −Z. Scale uses a fixed 1.65 m anthropometric prior. The default solver `anatomical` estimates signed azimuth from hips, shoulders and the camera ray. It checks the same person in the original and mirrored image and fits repeated observations over time. Each frame records mirror agreement (`anatomical_heading_observed`), local support (`anatomical_heading_weight`) and the signed adjustment after the head stage (`anatomical_heading_adjustment_deg`). Short gaps can use nearby measurements. Long gaps lose anatomical support. Select `--variant headvote` to reproduce 0.7.1. It estimates pelvis tilt from calibrated images and uses visible poses around an occlusion. Each frame includes an occlusion score and a flag for interpolated occlusion recovery. The per-frame recovery status and anchor interval identify interpolated or unbracketed estimates. The output includes the image support for the head-based estimate and its signed adjustment in degrees. Select `--variant arcs` for 0.5.1, `--variant anchors` for 0.5.0, `--variant motion` for 0.4.0 or `--variant detail` for 0.3.0. See the [offline Docker example](README.zh.md) and [0.6.0 paired results after occlusion](docs/pelvis-reacquire.zh.md).
 
 ## Review and export
 
@@ -53,4 +51,4 @@ blender -b --python-exit-code 1 -P tools/blender_export.py -- \
   --mode world --trajectory /path/to/trajectory.json --blend /path/to/camera-world.blend
 ```
 
-Use `--mode subject` to export the pelvis-relative animation. Historical evaluation results are available in the [reference audit](docs/reference-audit.md).
+Use the downloaded `subject-trajectory.json` with `--mode subject` to export the pelvis-relative animation. Historical evaluation results are available in the [reference audit](docs/reference-audit.md).

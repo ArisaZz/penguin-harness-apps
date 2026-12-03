@@ -8,7 +8,12 @@ from pathlib import Path
 
 def verify(path):
     data = json.loads(Path(path).read_text())
-    if data.get("coordinate_system")!="blender_z_up_camera_to_subject_root_quaternion_wxyz":
+    ground = data.get("primary_output") == "fixed_ground"
+    if ground:
+        if (data.get("version") != 2 or data.get("coordinate_system") != "blender_z_up_camera_to_ground_quaternion_wxyz"
+                or data.get("reference_frame") != "fixed_ground" or not isinstance(data.get("world"), dict)):
+            raise ValueError("Invalid fixed-ground trajectory")
+    elif data.get("coordinate_system")!="blender_z_up_camera_to_subject_root_quaternion_wxyz":
         raise ValueError("Unexpected coordinate system")
     fps = data["fps"]
     frames = data["frames"]
@@ -16,6 +21,20 @@ def verify(path):
         raise ValueError("Missing frame rate or poses")
     for i,f in enumerate(frames):
         p,q = f["position"],f["quaternion"]
+        if ground:
+            w = data["world"]
+            if data.get("unit") != w.get("unit") or len(w["camera_valid"]) != len(frames):
+                raise ValueError("Ground coverage or unit mismatch")
+            arrays = w["camera_positions"], w["camera_quaternions"]
+            if (f["frame"] != i or not math.isclose(f["t"], i/fps, abs_tol=1e-6)
+                    or f.get("observation") not in ("observed","interpolated","missing")
+                    or (f["observation"] == "missing") != (p is None)
+                    or w["camera_valid"][i] != (p is not None)
+                    or p != (arrays[0][i] if arrays[0] is not None else None)
+                    or q != (arrays[1][i] if arrays[1] is not None else None)):
+                raise ValueError(f"Inconsistent ground pose at frame {i}")
+            if p is None:
+                continue
         if (f["frame"]!=i or not math.isclose(f["t"],i/fps,abs_tol=1e-6) or
                 len(p)!=3 or len(q)!=4 or not all(math.isfinite(v) for v in (*p,*q)) or
                 not math.isclose(sum(v*v for v in q),1,abs_tol=1e-4)):
@@ -58,7 +77,14 @@ def verify(path):
                 ):
                     raise ValueError("Invalid world path")
             origin = world["frame0_anchor"].get("origin")
-            if origin == "ground_contact_pair":
+            if ground:
+                anchor_position = arrays[0][anchor]
+                if (origin != "camera_projection_on_fixed_floor" or anchor_position[2] <= 0
+                        or world.get("ground_source") not in ("measured_rectangle","floor_lattice","parallax_and_verticals","pavement_vanishing_points")
+                        or (world["unit"] == "m") != (world["scale_s"] is not None)):
+                    raise ValueError("Invalid fixed ground anchor or scale")
+                anchor_position = anchor_position[:2]
+            elif origin == "ground_contact_pair":
                 pair = world.get("metric_reference", {}).get("ground_contact_pair", {})
                 points = pair.get("sole_points_m")
                 support = pair.get("frames")

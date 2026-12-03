@@ -1002,6 +1002,18 @@ def trajectory_result(
     }
 
 
+def save_result(output, result):
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=output.parent, delete=False) as f:
+        part = Path(f.name)
+        try:
+            json.dump(result, f, allow_nan=False, separators=(",", ":"))
+            f.close()
+            os.replace(part, output)
+        finally:
+            part.unlink(missing_ok=True)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--images", type=Path, required=True)
@@ -1062,15 +1074,7 @@ def main():
     result["diagnostics"]["pelvis_latency_ms"] = result["diagnostics"]["latency_ms"]
     result["diagnostics"]["latency_ms"] += result["world"]["diagnostics"]["latency_ms"]
     result["diagnostics"]["wall_latency_ms"] = 1000 * (perf_counter() - start) / len(paths)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", dir=args.out.parent, delete=False) as f:
-        part = Path(f.name)
-        try:
-            json.dump(result, f, allow_nan=False, separators=(",", ":"))
-            f.close()
-            os.replace(part, args.out)
-        finally:
-            part.unlink(missing_ok=True)
+    save_result(args.out, result)
     print(
         json.dumps(
             {

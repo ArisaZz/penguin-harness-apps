@@ -1,5 +1,6 @@
 import { button, confirmAction, field, hint, node, t } from "./desk-kit.js";
 import { evolutionPanel } from "./evolution.js";
+import { groundCalibration } from "./ground-calibration.js";
 import { trajectoryView } from "./trajectory-view.js";
 import {
   unavailableWorld,
@@ -23,6 +24,14 @@ const phases = {
 const errors = {
   job_cancelled: t("The job was cancelled.", "任务已取消。"),
   cannot_cancel: t("The job has already ended.", "任务已结束。"),
+  invalid_ground_calibration: t(
+    "Check the ground dimensions and four corners.",
+    "请检查地面尺寸和四个角点。",
+  ),
+  ground_rectangle_inconsistent: t(
+    "The selected rectangle is inconsistent with the camera calibration.",
+    "所选矩形与内参不一致，请核对四角顺序与边长。",
+  ),
   invalid_intrinsics: t("Check the intrinsics JSON.", "请检查内参 JSON。"),
   invalid_video_size: t(
     "Choose a video up to 1 GiB.",
@@ -233,7 +242,20 @@ const plan = node("canvas", { className: "camera-plot", hidden: true });
 const pathHeading = node("h2");
 const coordinateHelp = node("p", { className: "hint camera-coordinate-help" });
 const selectWorld = button(t("World", "世界系"), () => showCoordinates(true));
-const selectPelvis = button(exportModes.subject, () => showCoordinates(false));
+const selectPelvis = button(exportModes.subject, async () => {
+  const id = displayed;
+  if (trajectory?.primary_output === "fixed_ground" && !pelvisData) {
+    try {
+      const secondary = await api("jobs/" + id + "/subject");
+      if (id !== displayed) return;
+      pelvisData = { frames: secondary.frames, jumps: [] };
+    } catch (error) {
+      message(error.message, true);
+      return;
+    }
+  }
+  showCoordinates(false);
+});
 const cameraPathKey = node("span");
 const subjectPathKey = node("span");
 const worldPathKey = node(
@@ -261,9 +283,13 @@ const worldLegend = node(
 );
 function showCoordinates(world) {
   worldMode = world;
-  pathHeading.textContent = world
-    ? t("Camera path in the scene", "相机在场景中的轨迹")
-    : t("Camera path relative to the pelvis", "相机相对骨盆的轨迹");
+  const fixed = trajectory?.primary_output === "fixed_ground";
+  pathHeading.textContent =
+    world && fixed
+      ? t("Camera path on fixed ground", "相机在固定地面上的轨迹")
+      : world
+        ? t("Camera path in the scene", "相机在场景中的轨迹")
+        : t("Camera path relative to the pelvis", "相机相对骨盆的轨迹");
   selectWorld.setAttribute("aria-pressed", String(world));
   selectPelvis.setAttribute("aria-pressed", String(!world));
   worldLegend.hidden = !world || !worldData?.hasSubject;
@@ -293,26 +319,44 @@ function showCoordinates(world) {
       `累计路程比（机位 ÷ 人物）${ratio} · 首尾净位移 ${cameraNet.toFixed(2)}／${subjectNet?.toFixed(2) ?? "—"} ${lengthUnit}`,
     );
   }
+  subjectPathKey.hidden = world && fixed;
+  pelvisLegend.hidden = world && !worldData?.hasSubject;
+  if (world && fixed && worldData)
+    worldTravel.textContent = t(
+      `Start to end · ${worldData.cameraNet.toFixed(2)} ${worldData.lengthUnit}`,
+      `首尾有效机位净位移 ${worldData.cameraNet.toFixed(2)} ${worldData.lengthUnit}`,
+    );
   coordinateHelp.textContent =
-    world && trajectory?.world?.frame0_anchor?.origin === "ground_contact_pair"
-      ? t(
-          "Fixed ground at the first verified standing contact. Distances use estimated body scale.",
-          "固定地面系 · 原点位于首次确认站稳时的双脚之间，米制距离由人体尺度估计。",
-        )
-      : world && trajectory?.world?.frame0_anchor?.origin === "initial_camera"
+    world && fixed
+      ? worldData
         ? t(
-            "Scene motion from the first supported camera position. Units are shown with the path.",
-            "场景机位 · 原点位于首个可跟踪的机位，距离单位见轨迹。",
+            "The origin is the anchor camera projected onto the floor. Z points up.",
+            "原点是锚定帧相机中心在地面上的投影，Z 轴向上。",
           )
-        : world
+        : t(
+            "No fixed floor could be registered. Provide a measured rectangle for this shot.",
+            "未能定位固定地面。可在新任务中标定首帧的地面矩形。",
+          )
+      : world &&
+          trajectory?.world?.frame0_anchor?.origin === "ground_contact_pair"
+        ? t(
+            "Fixed ground at the first verified standing contact. Distances use estimated body scale.",
+            "固定地面系 · 原点位于首次确认站稳时的双脚之间，米制距离由人体尺度估计。",
+          )
+        : world && trajectory?.world?.frame0_anchor?.origin === "initial_camera"
           ? t(
-              "World: camera and subject move against the background.",
-              "世界系 · 以背景为参考，同时显示机位与人物运动。",
+              "Scene motion from the first supported camera position. Units are shown with the path.",
+              "场景机位 · 原点位于首个可跟踪的机位，距离单位见轨迹。",
             )
-          : t(
-              "This view holds the pelvis fixed. When the subject turns, even a stationary camera can trace an arc here.",
-              "回放中人物骨盆固定。人物转身时，即使摄影机架在原地，图中的机位也会绕着人物移动。",
-            );
+          : world
+            ? t(
+                "World: camera and subject move against the background.",
+                "世界系 · 以背景为参考，同时显示机位与人物运动。",
+              )
+            : t(
+                "This view holds the pelvis fixed. When the subject turns, even a stationary camera can trace an arc here.",
+                "回放中人物骨盆固定。人物转身时，即使摄影机架在原地，图中的机位也会绕着人物移动。",
+              );
   angleKey.textContent = world
     ? t("Camera elevation angle from start", "机位相对首帧的仰角")
     : t("Elevation relative to the pelvis", "相对骨盆仰角");
@@ -323,6 +367,11 @@ function showCoordinates(world) {
 }
 const show3d = button(t("3D view", "3D 视图"), () => showView(true));
 const showTop = button(t("Top view", "俯视图"), () => showView(false));
+const pelvisLegend = node(
+  "li",
+  {},
+  t("● Orange marker · Subject’s pelvis", "● 橙点 · 人物骨盆"),
+);
 const legend = node(
   "details",
   { className: "camera-view-legend" },
@@ -335,11 +384,7 @@ const legend = node(
       {},
       t("△ Frustum · Direction the camera faces", "△ 视锥 · 镜头朝向"),
     ),
-    node(
-      "li",
-      {},
-      t("● Orange marker · Subject’s pelvis", "● 橙点 · 人物骨盆"),
-    ),
+    pelvisLegend,
     node(
       "li",
       {},
@@ -442,6 +487,21 @@ sourceInput.addEventListener("change", () => {
   pngField.hidden = video;
   uploadStatus.textContent = "";
 });
+const groundInput = groundCalibration(() => {
+  const video = sourceInput.value === "video";
+  return [
+    video
+      ? videoInput.files[0]
+      : Array.from(pngInput.files).sort(
+          (a, b) =>
+            a.name.localeCompare(b.name, "en", { numeric: true }) ||
+            a.name.localeCompare(b.name, "en"),
+        )[0],
+    video,
+  ];
+});
+for (const control of [videoInput, pngInput, sourceInput])
+  control.addEventListener("change", groundInput.reload);
 const submitSequence = button(t("Track camera", "反求轨迹"), async () => {
   const video = sourceInput.value === "video";
   const file = videoInput.files[0];
@@ -465,6 +525,7 @@ const submitSequence = button(t("Track camera", "反求轨迹"), async () => {
   submitSequence.disabled = sourceInput.disabled = true;
   let endpoint;
   try {
+    const ground = groundInput.value();
     const base = video ? "videos" : "sequences";
     const query = new URLSearchParams(
       video
@@ -508,7 +569,15 @@ const submitSequence = button(t("Track camera", "反求轨迹"), async () => {
         });
       }
     }
-    const job = await api(endpoint, { method: "POST" });
+    const job = await api(endpoint, {
+      method: "POST",
+      ...(ground
+        ? {
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ ground_calibration: ground }),
+          }
+        : {}),
+    });
     endpoint = undefined;
     selected = job.id;
     uploadStatus.textContent = "";
@@ -534,6 +603,7 @@ const sequenceCard = card(
     pngField,
     field(t("Camera intrinsics JSON", "相机内参 JSON"), intrinsicsInput),
     videoHint,
+    groundInput.element,
     submitSequence,
     uploadStatus,
   ),
@@ -669,14 +739,21 @@ function renderProgress(job) {
     job?.status === "queued" ||
     job?.status === "checking";
   const running =
-    solving || Object.values(job?.blends ?? {}).includes("queued");
+    solving ||
+    job?.subjectExport === "queued" ||
+    Object.values(job?.blends ?? {}).includes("queued");
   progressPanel.hidden = !running;
   cancelJob.hidden = !job?.canCancel;
   if (!running) return;
-  const value = solving ? job.progress?.tracking : job.progress?.export;
+  const value =
+    solving || job.subjectExport === "queued"
+      ? job.progress?.tracking
+      : job.progress?.export;
   const label = solving
     ? phases[job.status]
-    : t("Blender export", "Blender 导出");
+    : job.subjectExport === "queued"
+      ? t("Estimating pelvis", "正在估计骨盆")
+      : t("Blender export", "Blender 导出");
   const bar = node("progress", { max: 100, "aria-label": label });
   if (value != null) bar.value = value;
   progressPanel.replaceChildren(
@@ -807,7 +884,7 @@ function displayMetrics(job) {
   actions.replaceChildren();
   if (!summary) {
     if (
-      job?.variant === "pelvis" &&
+      ["pelvis", "fixed_ground"].includes(job?.variant) &&
       ["cancelled", "failed"].includes(job.status)
     ) {
       actions.append(
@@ -848,7 +925,19 @@ function displayMetrics(job) {
       t("Background residual", "背景模型残差"),
       format(summary.background_residual_px, 2, "px"),
     ],
-    [t("Subject coverage", "主体观测覆盖"), percent(summary.subject_coverage)],
+    ...(job.variant === "fixed_ground"
+      ? [
+          [
+            t("Ground pose coverage", "地面位姿覆盖"),
+            percent(summary.pose_coverage),
+          ],
+        ]
+      : [
+          [
+            t("Subject coverage", "主体观测覆盖"),
+            percent(summary.subject_coverage),
+          ],
+        ]),
     ...(summary.pelvis_scene_fusion
       ? [
           [
@@ -949,21 +1038,75 @@ function displayMetrics(job) {
         "可信度表示抽样帧对这次焦距估计的支持程度。",
       );
   } else quality.removeAttribute("title");
+  const fixed = job.variant === "fixed_ground";
+  if (fixed) {
+    const texts =
+      summary.world_status !== "observable"
+        ? t("Floor registration unavailable.", "地面未能定位。")
+        : summary.world_unit === "m"
+          ? t(
+              "Scale comes from the supplied ground measurement.",
+              "米制尺度来自输入的地面尺寸。",
+            )
+          : t(
+              "The floor is registered in relative units.",
+              "地面已定位，距离采用相对单位。",
+            );
+    quality.textContent =
+      texts +
+      (summary.intrinsics.estimated
+        ? t(" Intrinsics are estimated.", " 内参为估计值。")
+        : "");
+  }
   actions.append(
     link(t("Trajectory JSON", "轨迹 JSON"), job.id, "trajectory?download=1"),
     link(t("Blender script", "Blender 脚本"), job.id, "script"),
   );
+  if (fixed) {
+    if (job.subjectExport === "available") {
+      actions.append(
+        link(
+          t("Camera in pelvis JSON", "相机相对骨盆 JSON"),
+          job.id,
+          "subject?download=1",
+        ),
+      );
+    } else {
+      const queued = job.subjectExport === "queued";
+      const secondary = button(
+        queued
+          ? t("Estimating pelvis…", "正在估计骨盆…")
+          : t("Generate camera-in-pelvis JSON", "生成相机相对骨盆 JSON"),
+        async () => {
+          secondary.disabled = true;
+          try {
+            await api("jobs/" + job.id + "/subject", { method: "POST" });
+            await refresh();
+          } catch (error) {
+            message(error.message, true);
+            secondary.disabled = false;
+          }
+        },
+      );
+      secondary.disabled = queued || job.canDelete === false;
+      actions.append(secondary);
+    }
+  }
   const all = job.blends ?? {};
   const exporting = Object.values(all).includes("queued");
   const worldAvailable =
     job.summary.world_status === "observable" ||
     (job.summary.world_status == null && Boolean(worldData));
   for (const [mode, standardLabel] of Object.entries(exportModes)) {
+    if (fixed && mode === "subject" && job.subjectExport !== "available")
+      continue;
     const label =
-      mode === "world" &&
-      (job.summary.world_unit === "relative" || worldData?.relativeScale)
-        ? t("World (relative scale)", "世界系（相对尺度）")
-        : standardLabel;
+      fixed && mode === "world"
+        ? t("Fixed ground", "固定地面系")
+        : mode === "world" &&
+            (job.summary.world_unit === "relative" || worldData?.relativeScale)
+          ? t("World (relative scale)", "世界系（相对尺度）")
+          : standardLabel;
     if (mode === "world" && !worldAvailable) continue;
     const endpoint = `blend?mode=${mode}`;
     if (all[mode] === "available") {
@@ -996,7 +1139,8 @@ function displayMetrics(job) {
         }
       },
     );
-    exportButton.disabled = exporting || !runtime?.blender.version;
+    exportButton.disabled =
+      job.subjectExport === "queued" || exporting || !runtime?.blender.version;
     actions.append(exportButton);
   }
 }
@@ -1054,7 +1198,7 @@ function render() {
     worldData = null;
     pelvisData = null;
     worldCheck.update(null);
-    selectWorld.hidden = true;
+    selectWorld.hidden = selectPelvis.hidden = true;
     worldUnavailable.hidden = true;
     showCoordinates(false);
     loaded = null;
@@ -1104,12 +1248,15 @@ function render() {
     job?.id,
     job?.status,
     JSON.stringify(job?.blends),
+    job?.subjectExport,
     runtime?.blender?.version,
   ].join("/");
   if (metricsRevision !== metricsKey) {
     metricsRevision = metricsKey;
     displayMetrics(job);
   }
+  if (job?.variant === "fixed_ground")
+    selectPelvis.hidden = job.subjectExport !== "available";
   renderProgress(job);
   if (job?.summary && loaded !== job.id) {
     loaded = job.id;
@@ -1118,22 +1265,30 @@ function render() {
       .then((result) => {
         if (version !== requestVersion) return;
         trajectory = result;
-        pelvisData = {
-          frames: result.frames,
-          jumps: result.world?.diagnostics?.root_jumps ?? [],
-        };
+        const fixed = result.primary_output === "fixed_ground";
+        pelvisData = fixed
+          ? null
+          : {
+              frames: result.frames,
+              jumps: result.world?.diagnostics?.root_jumps ?? [],
+            };
         worldData = worldPreview(result);
         worldCheck.update(result);
-        selectWorld.textContent = worldData?.standingGround
-          ? t("Standing ground", "站立地面系")
-          : t("World", "世界系");
-        selectWorld.hidden = !worldData;
+        selectPelvis.hidden = fixed && job.subjectExport !== "available";
+        selectWorld.textContent = fixed
+          ? t("Fixed ground", "固定地面系")
+          : worldData?.standingGround
+            ? t("Standing ground", "站立地面系")
+            : t("World", "世界系");
+        selectWorld.hidden = !fixed && !worldData;
         worldUnavailable.hidden = Boolean(worldData);
         worldUnavailable.textContent = worldData
           ? ""
           : unavailableWorld(result);
         showCoordinates(
-          Boolean(worldData) && result.primary_output !== "subject_relative",
+          fixed ||
+            (Boolean(worldData) &&
+              result.primary_output !== "subject_relative"),
         );
         displayMetrics(job);
       })
@@ -1429,9 +1584,15 @@ function draw(videoTime) {
     const format = (sec) =>
       Number.isFinite(sec) ? sec.toFixed(1) + " s" : "—";
     const timestamp = [format(time), format(duration)].join(" / ");
-    const frame = fs[index];
+    const frame = worldMode ? fs[index] : pelvisData?.frames[index];
     let status = "";
-    if (!worldMode && frame?.occlusion_recovery === "out_of_view")
+    if (
+      worldMode &&
+      trajectory?.primary_output === "fixed_ground" &&
+      frame?.observation === "missing"
+    )
+      status = t("Ground pose unavailable", "地面位姿缺测");
+    else if (!worldMode && frame?.occlusion_recovery === "out_of_view")
       status = t(
         "Subject out of view · estimated pose",
         "人物出画 · 位姿为估计",
