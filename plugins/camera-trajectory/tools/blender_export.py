@@ -214,6 +214,7 @@ def build(payload,profile,progress=False,*,mode="world"):
     scene["camera_trajectory_mode"] = mode
     scene["camera_trajectory_unit"] = world.get("unit", "m") if mode == "world" else "m"
     if mode == "world":
+        scene["camera_trajectory_origin"] = world.get("frame0_anchor", {}).get("origin", "unknown")
         confidence = world.get("diagnostics", {}).get("confidence")
         if isinstance(confidence, str):
             scene["camera_trajectory_confidence"] = confidence
@@ -232,6 +233,7 @@ def build(payload,profile,progress=False,*,mode="world"):
     data.shift_y = (k["cy"]-h/2)*ratio/w
     data.clip_start = .025
     data.clip_end = 1000
+    any_missing_subject = subjects is not None and None in subjects
     previous = -1
     last_percent = -1
     for index,(f, xyz, rotation) in enumerate(zip(frames, positions, rotations)):
@@ -245,10 +247,15 @@ def build(payload,profile,progress=False,*,mode="world"):
         camera.keyframe_insert(data_path="rotation_quaternion",frame=at)
         if subjects is not None:
             point = subjects[index]
-            if len(point) != 3 or not all(math.isfinite(value) for value in point):
-                raise ValueError(f"Invalid subject position at frame {at}")
-            subject_root.location = point
-            subject_root.keyframe_insert(data_path="location",frame=at)
+            if any_missing_subject:
+                subject_root.hide_viewport = subject_root.hide_render = point is None
+                subject_root.keyframe_insert(data_path="hide_viewport",frame=at)
+                subject_root.keyframe_insert(data_path="hide_render",frame=at)
+            if point is not None:
+                if len(point) != 3 or not all(math.isfinite(value) for value in point):
+                    raise ValueError(f"Invalid subject position at frame {at}")
+                subject_root.location = point
+                subject_root.keyframe_insert(data_path="location",frame=at)
         previous = at
         percent = index*18//len(frames)*5
         if percent != last_percent:

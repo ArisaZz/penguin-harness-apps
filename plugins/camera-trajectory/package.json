@@ -1,7 +1,7 @@
 {
   "name": "@penguinharness/camera-trajectory",
-  "version": "0.7.12",
-  "description": "Track cameras from video or calibrated PNG sequences in the moving pelvis frame and export Blender animations.",
+  "version": "0.8.0",
+  "description": "Track scene and pelvis-relative camera motion from video or calibrated PNGs, register standing ground when observable, and export Blender animations.",
   "license": "Apache-2.0",
   "author": {
     "name": "Prism-Shadow",
@@ -27,6 +27,7 @@
     "workbenches/camera-trajectory/tools",
     "docs/evolution.json",
     "docs/reference-audit.md",
+    "docs/standing-ground.zh.md",
     "docs/archive/legacy-solver/world-track-results.md",
     "docs/archive/legacy-solver/images/world-model-*.png",
     "evaluation/*.py",

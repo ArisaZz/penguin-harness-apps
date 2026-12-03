@@ -55,6 +55,9 @@ for (const file of [
   "edge_pass.py",
   "scene_vertical.py",
   "background_motion.py",
+  "ground_camera.py",
+  "world_motion.py",
+  "floor_lattice.py",
   "requirements.txt",
 ]) {
   await copyFile(new URL("tools/" + file, camera), new URL(file, cameraTools));

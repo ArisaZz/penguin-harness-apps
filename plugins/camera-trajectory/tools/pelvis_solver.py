@@ -14,6 +14,7 @@ from pathlib import Path
 from time import perf_counter, process_time
 
 import background_motion
+import ground_camera
 import body_evidence
 import cv2
 import edge_pass
@@ -838,6 +839,15 @@ def main():
         args.variant,
         args.progress,
     )
+    # The benchmark's original frames remain pelvis-relative. The scene track
+    # uses the same calibrated images and estimates motion independently.
+    paths = ordered_pngs(args.images)
+    _, k = calibration(result["intrinsics"])
+    result["world"] = ground_camera.solve(paths, result, k)
+    result["primary_output"] = "world" if result["world"]["status"] == "observable" else "subject_relative"
+    result["diagnostics"]["pelvis_latency_ms"] = result["diagnostics"]["latency_ms"]
+    result["diagnostics"]["latency_ms"] += result["world"]["diagnostics"]["latency_ms"]
+    result["diagnostics"]["wall_latency_ms"] = 1000 * (perf_counter() - start) / len(paths)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", dir=args.out.parent, delete=False) as f:
         part = Path(f.name)

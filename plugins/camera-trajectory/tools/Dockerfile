@@ -3,6 +3,6 @@ ENV OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENCV_OPENCL_RUNTIME=disabled PYTH
 WORKDIR /camera
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY pelvis_solver.py pose_crop.py background_motion.py body_view.py heading.py body_evidence.py inclination.py head_view.py human_heading.py subject_track.py stationary_root.py edge_pass.py scene_vertical.py verify_trajectory.py ./
+COPY pelvis_solver.py pose_crop.py background_motion.py ground_camera.py world_motion.py floor_lattice.py body_view.py heading.py body_evidence.py inclination.py head_view.py human_heading.py subject_track.py stationary_root.py edge_pass.py scene_vertical.py verify_trajectory.py ./
 COPY weights ./weights
 ENTRYPOINT ["python", "/camera/pelvis_solver.py"]

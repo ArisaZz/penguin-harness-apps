@@ -4,6 +4,10 @@
 
 Track a single Blender-rendered subject from video or from a PNG sequence with known intrinsics on a local CPU. The workbench also replays saved video and PNG jobs and exports their animation.
 
+## Standing-ground experiment (0.8.0)
+
+New jobs include the original pelvis-relative poses in `frames` and a scene camera path in `world`. A registered square floor and two visibly stationary soles establish a fixed origin at the midpoint of the first supported standing interval. Metric scale uses an anthropometric depth estimate. When this contact is unavailable, supported camera motion is reported in relative units from the first supported camera centre. Missing poses are null. The world Blender export uses the longest connected interval.
+
 ## Install
 
 Run `npm ci` and `npm run build:desks` from the repository root, then register the package with `penguin plugin install /absolute/path/to/package`. Enable Camera Trajectory in the host plugin library.

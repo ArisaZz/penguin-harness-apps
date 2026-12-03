@@ -21,6 +21,8 @@ CASES = (
     "turn",
     "orbit",
     "co-motion",
+    "ground-crossing",
+    "ground-dolly",
     "camera-roll",
     "dolly",
     "occlusion",
@@ -347,6 +349,13 @@ def generate(args):
                 bones["Pelvis"].rotation_euler.x = bones["Pelvis"].rotation_euler.y = 0
         root = rig.location.copy()
         cam.location = root + Vector(offset if moving or training else (0, -3, 0.5))
+        if args.case in ("ground-crossing", "ground-dolly"):
+            # Both feet rest through the first second; only one of the cameras travels.
+            progress = max(0.0, (u - 0.2) / 0.8)
+            rig.location.x = 1.35 * progress
+            for side, sign in (("Left", 1), ("Right", -1)):
+                bones[side + " leg"].rotation_euler.x = sign * 0.32 * math.sin(4 * math.pi * progress)
+            cam.location = (0.15, -4.5 + (1.1 * u if args.case == "ground-dolly" else 0), 1.5)
         if blocker is not None:
             center = root.lerp(cam.location, rng.uniform(0.24, 0.62))
             lateral = Vector((-offset[1], offset[0], 0)).normalized()
@@ -371,6 +380,8 @@ def generate(args):
             target = aim if target is None else target.lerp(aim, 0.25)
         else:
             target = root + Vector((0, 0, 0.46))
+        if args.case in ("ground-crossing", "ground-dolly"):
+            target = Vector((0.15, 0, 0.86))
         rotation = (target - cam.location).to_track_quat("-Z", "Y")
         if training and (
             not (args.varied_training or args.balanced_heading) or rng.random() < 0.50
@@ -445,6 +456,14 @@ def generate(args):
                 "probe_pixels": probes,
             }
         )
+        if args.case in ("ground-crossing", "ground-dolly"):
+            soles = []
+            for name in ("Left foot", "Right foot"):
+                foot = bpy.data.objects[name].evaluated_get(deps)
+                surface = [foot.matrix_world @ v.co for v in foot.data.vertices]
+                lowest = min(surface, key=lambda point: point.z)
+                soles.append([lowest.x, lowest.y, 0.0])
+            frames[-1]["world_soles_on_floor"] = soles
         if blocker is not None:
             obstacle = blocker.evaluated_get(deps)
             half = obstacle.scale * 0.5

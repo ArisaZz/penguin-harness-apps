@@ -293,15 +293,26 @@ function showCoordinates(world) {
       `累计路程比（机位 ÷ 人物）${ratio} · 首尾净位移 ${cameraNet.toFixed(2)}／${subjectNet?.toFixed(2) ?? "—"} ${lengthUnit}`,
     );
   }
-  coordinateHelp.textContent = world
-    ? t(
-        "World: camera and subject move against the background.",
-        "世界系 · 以背景为参考，同时显示机位与人物运动。",
-      )
-    : t(
-        "This view holds the pelvis fixed. When the subject turns, even a stationary camera can trace an arc here.",
-        "回放中人物骨盆固定。人物转身时，即使摄影机架在原地，图中的机位也会绕着人物移动。",
-      );
+  coordinateHelp.textContent =
+    world && trajectory?.world?.frame0_anchor?.origin === "ground_contact_pair"
+      ? t(
+          "Fixed ground at the first verified standing contact. Distances use estimated body scale.",
+          "固定地面系 · 原点位于首次确认站稳时的双脚之间，米制距离由人体尺度估计。",
+        )
+      : world && trajectory?.world?.frame0_anchor?.origin === "initial_camera"
+        ? t(
+            "Scene motion from the first supported camera position. Units are shown with the path.",
+            "场景机位 · 原点位于首个可跟踪的机位，距离单位见轨迹。",
+          )
+        : world
+          ? t(
+              "World: camera and subject move against the background.",
+              "世界系 · 以背景为参考，同时显示机位与人物运动。",
+            )
+          : t(
+              "This view holds the pelvis fixed. When the subject turns, even a stationary camera can trace an arc here.",
+              "回放中人物骨盆固定。人物转身时，即使摄影机架在原地，图中的机位也会绕着人物移动。",
+            );
   angleKey.textContent = world
     ? t("Camera elevation angle from start", "机位相对首帧的仰角")
     : t("Elevation relative to the pelvis", "相对骨盆仰角");
@@ -1101,6 +1112,9 @@ function render() {
         };
         worldData = worldPreview(result);
         worldCheck.update(result);
+        selectWorld.textContent = worldData?.standingGround
+          ? t("Standing ground", "站立地面系")
+          : t("World", "世界系");
         selectWorld.hidden = !worldData;
         worldUnavailable.hidden = Boolean(worldData);
         worldUnavailable.textContent = worldData
@@ -1404,7 +1418,10 @@ function draw(videoTime) {
     const frame = fs[index];
     let status = "";
     if (!worldMode && frame?.occlusion_recovery === "out_of_view")
-      status = t("Subject out of view · estimated pose", "人物出画 · 位姿为估计");
+      status = t(
+        "Subject out of view · estimated pose",
+        "人物出画 · 位姿为估计",
+      );
     else if (!worldMode && frame?.occlusion_bridged)
       status = t("Estimated pose", "位姿为估计");
     timecode.textContent = status ? timestamp + "  ·  " + status : timestamp;

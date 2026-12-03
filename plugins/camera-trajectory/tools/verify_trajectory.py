@@ -37,13 +37,17 @@ def verify(path):
             anchor = world["frame0_anchor"]["frame"]
             if not isinstance(anchor, int) or not 0 <= anchor < len(frames):
                 raise ValueError("Invalid world anchor frame")
-            partial = world["unit"] == "relative"
+            # Older metric payloads may include filled estimates in low-confidence frames.
+            standing_experiment = "ground_registered" in world.get("diagnostics", {})
+            partial = world["unit"] == "relative" or standing_experiment
             if len(arrays[0]) != len(frames) or len(arrays[1]) != len(frames):
                 raise ValueError("Incomplete camera arrays")
             if any((p is None) != (q is None) for p,q in zip(arrays[0],arrays[1])):
                 raise ValueError("World poses have mismatched gaps")
             if partial and [p is not None for p in arrays[0]] != world.get("camera_valid"):
                 raise ValueError("Relative path does not match its coverage mask")
+            if standing_experiment and (arrays[0][anchor] is None or sum(world["camera_valid"]) < 2):
+                raise ValueError("No supported camera at the reference frame")
             for vectors, dimensions in zip(arrays, (3, 4, 3)):
                 if vectors is None:
                     continue

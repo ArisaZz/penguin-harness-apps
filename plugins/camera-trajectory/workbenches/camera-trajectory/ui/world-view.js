@@ -38,6 +38,7 @@ export function worldPreview(data) {
       subjectPosition: world.subject_positions?.[i],
     })),
     isWorld: true,
+    standingGround: world.frame0_anchor?.origin === "ground_contact_pair",
     hasSubject: Boolean(world.subject_positions),
     relativeScale: world.unit === "relative",
     lengthUnit:
@@ -56,13 +57,19 @@ export function worldPreview(data) {
       world.diagnostics.world_subject_jumps ?? [],
     ),
     ground:
-      world.unit === "relative" || !world.subject_positions
+      world.frame0_anchor?.origin === "ground_contact_pair" ||
+      world.unit === "relative" ||
+      !world.subject_positions
         ? 0
         : -0.53 * data.subject_height_m,
   };
 }
 
 const warnings = {
+  standing_contact_unavailable: t(
+    "No verified standing contact. The origin is the first supported camera position.",
+    "未确认站立接触，原点取首个可跟踪的机位。",
+  ),
   relative_scale: t(
     "Camera translation is in relative units. Motion across unsupported intervals is unresolved.",
     "机位平移使用相对单位。缺少约束的区间位移未知。",
@@ -197,6 +204,35 @@ export function worldDiagnostics(seek) {
       ),
     );
     notices.hidden = !notices.children.length;
+    if (typeof d.ground_registered === "boolean") {
+      const support = data.world.metric_reference?.ground_contact_pair?.frames;
+      const rows = [
+        [
+          t("Supported camera frames", "有背景支持的机位帧"),
+          percent(d.metric_coverage),
+        ],
+        [
+          t("Registered floor keyframes", "成功定位地面的关键帧"),
+          percent(d.ground_coverage),
+        ],
+        [
+          t("Standing contact interval", "站立原点观测区间"),
+          support ? support.join(" – ") : "—",
+        ],
+        [
+          t("Background residual P90", "背景残差 P90"),
+          fixed(d.background_reprojection_px?.p90) + " px",
+        ],
+      ];
+      values.replaceChildren(
+        ...rows.flatMap(([label, value]) => [
+          node("dt", {}, label),
+          node("dd", {}, value),
+        ]),
+      );
+      markers.replaceChildren();
+      return;
+    }
     const distribution = d.feature_band_counts;
     const total = distribution.upper + distribution.middle + distribution.lower;
     const models = d.model_counts;
