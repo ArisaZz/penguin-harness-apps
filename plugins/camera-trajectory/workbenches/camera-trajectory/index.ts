@@ -595,7 +595,11 @@ export default {
                     ? "ground_solver.py"
                     : "pelvis_solver.py",
                 ),
-                ...(existsSync(path.join(dir, "ground-calibration.json"))
+                ...(job.variant === "subject_relative"
+                  ? ["--subject-only"]
+                  : []),
+                ...(job.variant === "fixed_ground" &&
+                existsSync(path.join(dir, "ground-calibration.json"))
                   ? [
                       "--ground-calibration",
                       path.join(dir, "ground-calibration.json"),
@@ -744,8 +748,7 @@ export default {
               createdAt: new Date().toISOString(),
               name: name || "PNG sequence",
               container: video ? (ext as Container) : "png",
-              variant: "fixed_ground",
-              subjectExport: "absent",
+              variant: "subject_relative",
               ...(video ? { videoUpload: true } : { frameCount: expected }),
               height: 1.65,
               status: "queued",
@@ -865,56 +868,6 @@ export default {
               return { status: 405, body: { error: "method_not_allowed" } };
             if (upload.next !== upload.expected)
               return { status: 400, body: { error: "invalid_sequence" } };
-            if (request.body != null || request.bytes?.length) {
-              try {
-                if ((request.bytes?.length ?? 0) > 4096) throw new Error();
-                const options = request.bytes?.length
-                  ? JSON.parse(new TextDecoder().decode(request.bytes))
-                  : request.body;
-                if (options?.ground_calibration !== undefined) {
-                  const spec = options.ground_calibration;
-                  const positive = (n: unknown) =>
-                    typeof n === "number" && Number.isFinite(n) && n > 0;
-                  const rectangle =
-                    Array.isArray(spec?.corners) &&
-                    spec.corners.length === 4 &&
-                    spec.corners.every(
-                      (p: unknown) =>
-                        Array.isArray(p) &&
-                        p.length === 2 &&
-                        p.every(
-                          (n: unknown) =>
-                            typeof n === "number" &&
-                            Number.isFinite(n) &&
-                            n >= 0 &&
-                            n <= 1,
-                        ),
-                    ) &&
-                    positive(spec.width_m) &&
-                    positive(spec.depth_m);
-                  if (
-                    !(rectangle || positive(spec?.tile_size_m)) ||
-                    (rectangle && spec.tile_size_m !== undefined)
-                  )
-                    throw new Error();
-                  await atomicJson(
-                    path.join(dir, "ground-calibration.json"),
-                    rectangle
-                      ? {
-                          corners: spec.corners,
-                          width_m: spec.width_m,
-                          depth_m: spec.depth_m,
-                        }
-                      : { tile_size_m: spec.tile_size_m },
-                  );
-                }
-              } catch {
-                return {
-                  status: 400,
-                  body: { error: "invalid_ground_calibration" },
-                };
-              }
-            }
             owned.add(job.id);
             try {
               await save(job);
@@ -1023,7 +976,9 @@ export default {
           }
           if (artifact === "retry" && request.method === "POST") {
             if (
-              (job.variant !== "pelvis" && job.variant !== "fixed_ground") ||
+              !["pelvis", "fixed_ground", "subject_relative"].includes(
+                job.variant ?? "",
+              ) ||
               (job.container !== "png" && !job.videoUpload) ||
               !["cancelled", "failed"].includes(job.status) ||
               owned.has(id)
@@ -1049,11 +1004,16 @@ export default {
           if (
             artifact === "subject" &&
             request.method === "POST" &&
-            job.variant === "fixed_ground"
+            (job.variant === "fixed_ground" ||
+              job.variant === "subject_relative")
           ) {
             if (job.status !== "completed" || owned.has(id))
               return { status: 409, body: { error: "job_busy" } };
-            if (job.subjectExport === "available") return { body: job };
+            if (
+              job.variant === "subject_relative" ||
+              job.subjectExport === "available"
+            )
+              return { body: job };
             if (disposed || uploads.size + owned.size >= 5)
               return { status: 429, body: { error: "queue_full" } };
             owned.add(id);
@@ -1157,7 +1117,10 @@ export default {
                 : undefined,
             );
           }
-          if (artifact === "trajectory") {
+          if (
+            artifact === "trajectory" ||
+            (artifact === "subject" && job.variant === "subject_relative")
+          ) {
             return sendFile(
               path.join(dir, "trajectory.json"),
               "application/json",

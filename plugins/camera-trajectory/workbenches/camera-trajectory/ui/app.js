@@ -1,6 +1,5 @@
 import { button, confirmAction, field, hint, node, t } from "./desk-kit.js";
 import { evolutionPanel } from "./evolution.js";
-import { groundCalibration } from "./ground-calibration.js";
 import { trajectoryView } from "./trajectory-view.js";
 import {
   unavailableWorld,
@@ -28,10 +27,6 @@ const phases = {
 const errors = {
   job_cancelled: t("The job was cancelled.", "任务已取消。"),
   cannot_cancel: t("The job has already ended.", "任务已结束。"),
-  invalid_ground_calibration: t(
-    "Check the ground dimensions and four corners.",
-    "请检查地面尺寸和四个角点。",
-  ),
   ground_rectangle_inconsistent: t(
     "The selected rectangle is inconsistent with the camera calibration.",
     "所选矩形与内参不一致，请核对四角顺序与边长。",
@@ -338,8 +333,8 @@ function showCoordinates(world) {
             "原点是锚定帧相机中心在地面上的投影，Z 轴向上。",
           )
         : t(
-            "No fixed floor could be registered. Provide a measured rectangle for this shot.",
-            "未能定位固定地面。可在新任务中标定首帧的地面矩形。",
+            "The saved job could not locate a fixed floor.",
+            "该历史任务未能定位固定地面。",
           )
       : world &&
           trajectory?.world?.frame0_anchor?.origin === "ground_contact_pair"
@@ -491,21 +486,6 @@ sourceInput.addEventListener("change", () => {
   pngField.hidden = video;
   uploadStatus.textContent = "";
 });
-const groundInput = groundCalibration(() => {
-  const video = sourceInput.value === "video";
-  return [
-    video
-      ? videoInput.files[0]
-      : Array.from(pngInput.files).sort(
-          (a, b) =>
-            a.name.localeCompare(b.name, "en", { numeric: true }) ||
-            a.name.localeCompare(b.name, "en"),
-        )[0],
-    video,
-  ];
-});
-for (const control of [videoInput, pngInput, sourceInput])
-  control.addEventListener("change", groundInput.reload);
 const submitSequence = button(t("Track camera", "反求轨迹"), async () => {
   const video = sourceInput.value === "video";
   const file = videoInput.files[0];
@@ -529,7 +509,6 @@ const submitSequence = button(t("Track camera", "反求轨迹"), async () => {
   submitSequence.disabled = sourceInput.disabled = true;
   let endpoint;
   try {
-    const ground = groundInput.value();
     const base = video ? "videos" : "sequences";
     const query = new URLSearchParams(
       video
@@ -573,15 +552,7 @@ const submitSequence = button(t("Track camera", "反求轨迹"), async () => {
         });
       }
     }
-    const job = await api(endpoint, {
-      method: "POST",
-      ...(ground
-        ? {
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ ground_calibration: ground }),
-          }
-        : {}),
-    });
+    const job = await api(endpoint, { method: "POST" });
     endpoint = undefined;
     selected = job.id;
     uploadStatus.textContent = "";
@@ -607,7 +578,6 @@ const sequenceCard = card(
     pngField,
     field(t("Camera intrinsics JSON", "相机内参 JSON"), intrinsicsInput),
     videoHint,
-    groundInput.element,
     submitSequence,
     uploadStatus,
   ),
@@ -889,7 +859,7 @@ function displayMetrics(job) {
   actions.replaceChildren();
   if (!summary) {
     if (
-      ["pelvis", "fixed_ground"].includes(job?.variant) &&
+      ["pelvis", "fixed_ground", "subject_relative"].includes(job?.variant) &&
       ["cancelled", "failed"].includes(job.status)
     ) {
       actions.append(
@@ -1074,7 +1044,9 @@ function displayMetrics(job) {
     link(
       fixed
         ? t("Fixed-ground JSON", "固定地面 JSON")
-        : t("Trajectory JSON", "轨迹 JSON"),
+        : job.variant === "subject_relative"
+          ? t("Camera in pelvis JSON", "相机相对骨盆 JSON")
+          : t("Trajectory JSON", "轨迹 JSON"),
       job.id,
       "trajectory?download=1",
     ),
@@ -1302,14 +1274,17 @@ function render() {
         worldData = worldPreview(result);
         worldCheck.update(result);
         const latest = jobs.find((entry) => entry.id === job.id) ?? job;
-        selectPelvis.hidden = fixed && latest.subjectExport !== "available";
+        selectPelvis.hidden =
+          latest.variant === "subject_relative" ||
+          (fixed && latest.subjectExport !== "available");
         selectWorld.textContent = fixed
           ? t("Fixed ground", "固定地面系")
           : worldData?.standingGround
             ? t("Standing ground", "站立地面系")
             : t("World", "世界系");
         selectWorld.hidden = !fixed && !worldData;
-        worldUnavailable.hidden = Boolean(worldData);
+        worldUnavailable.hidden =
+          latest.variant === "subject_relative" || Boolean(worldData);
         worldUnavailable.textContent = worldData
           ? ""
           : unavailableWorld(result);

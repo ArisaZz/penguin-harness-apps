@@ -12,6 +12,22 @@ import heading
 
 
 class GroundFusionTests(unittest.TestCase):
+    def test_camera_axes_smooth_jitter_without_losing_linear_relative_motion(self):
+        frames = [
+            {"position": [i * 0.2, 0.0, 3.0], "quaternion": [1.0, 0.0, 0.0, 0.0]}
+            for i in range(25)
+        ]
+        frames[12]["position"][1] = 0.5
+        frames[18]["stationary_root_weight"] = 1
+        original = copy.deepcopy(frames)
+        ground_fusion.stabilize(frames, cameras=None, fps=25)
+        self.assertLess(frames[12]["position"][1], 0.2)
+        self.assertEqual(frames[18], original[18])
+        for i, frame in enumerate(frames):
+            self.assertAlmostEqual(frame["position"][0], 0.2 * i)
+            self.assertAlmostEqual(frame["position"][2], 3.0)
+            np.testing.assert_allclose(frame["quaternion"], original[i]["quaternion"])
+
     def test_fading_opposite_heading_takes_a_consistent_arc(self):
         frames = [
             {"position": [0.0, -3.0, 0.0], "quaternion": [1.0, 0.0, 0.0, 0.0]}

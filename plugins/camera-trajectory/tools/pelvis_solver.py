@@ -17,7 +17,6 @@ import background_motion
 import body_evidence
 import cv2
 import edge_pass
-import ground_camera
 import ground_fusion
 import head_view
 import heading
@@ -1054,8 +1053,15 @@ def main():
         default="anatomical",
     )
     p.add_argument("--progress", action="store_true")
-    p.add_argument("--fusion", choices=("off", "background", "ground"),
-                   help="Scene constraints for camera-in-pelvis output (anatomical default: ground)")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--subject-only", action="store_true",
+        help="Solve in the moving pelvis frame without reconstructing the scene",
+    )
+    mode.add_argument(
+        "--fusion", choices=("off", "background", "ground"),
+        help="Scene constraints for camera-in-pelvis output (anatomical default: ground)",
+    )
     args = p.parse_args()
     start = perf_counter()
     result = track(
@@ -1064,16 +1070,38 @@ def main():
         args.variant,
         args.progress,
     )
-    paths = ordered_pngs(args.images)
-    _, k = calibration(result["intrinsics"])
-    fusion = args.fusion or ("ground" if args.variant == "anatomical" else "off")
-    result["world"] = ground_camera.solve(paths, result, k, fusion=fusion, load_model=load_model)
-    for frame in result["frames"]:
+    frames = result["frames"]
+    diagnostics = result["diagnostics"]
+    if args.subject_only:
+        cpu = process_time()
+        result["unit"] = "m"
+        diagnostics["camera_space_smoothed_frames"] = ground_fusion.stabilize(
+            frames, cameras=None, fps=result["fps"]
+        )
+        previous_q = None
+        for frame in frames:
+            frame["relative_pose_source"] = "camera_space_subject_estimate"
+            q = frame["quaternion"]
+            if previous_q is not None and np.dot(previous_q, q) < 0:
+                q = frame["quaternion"] = [-v for v in q]
+            previous_q = q
+        diagnostics["latency_ms"] += 1000 * (process_time() - cpu) / len(frames)
+        diagnostics["pelvis_latency_ms"] = diagnostics["latency_ms"]
+    else:
+        import ground_camera
+
+        diagnostics["pelvis_latency_ms"] = diagnostics["latency_ms"]
+        paths = ordered_pngs(args.images)
+        _, k = calibration(result["intrinsics"])
+        fusion = args.fusion or ("ground" if args.variant == "anatomical" else "off")
+        result["world"] = ground_camera.solve(
+            paths, result, k, fusion=fusion, load_model=load_model
+        )
+        diagnostics["latency_ms"] += result["world"]["diagnostics"]["latency_ms"]
+    for frame in frames:
         frame.pop("coarse_mask_center_cv", None)
     result["primary_output"] = "subject_relative"
-    result["diagnostics"]["pelvis_latency_ms"] = result["diagnostics"]["latency_ms"]
-    result["diagnostics"]["latency_ms"] += result["world"]["diagnostics"]["latency_ms"]
-    result["diagnostics"]["wall_latency_ms"] = 1000 * (perf_counter() - start) / len(paths)
+    diagnostics["wall_latency_ms"] = 1000 * (perf_counter() - start) / len(result["frames"])
     save_result(args.out, result)
     print(
         json.dumps(

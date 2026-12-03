@@ -79,32 +79,37 @@ def fill_foreground_headings(frames, cameras=None):
 
 
 def stabilize(frames, cameras, fps):
-    # R_world_camera @ R_pelvis_camera.T is the subject's attitude in the scene.
-    # Use only the camera rotation: background translations may have arbitrary scale.
-    valid = [q is not None and eligible(f) for f, q in zip(frames, cameras)]
+    """Smooth relative hip position and attitude in camera axes or supplied scene axes."""
+    valid = [
+        eligible(f) and (cameras is None or cameras[i] is not None)
+        for i, f in enumerate(frames)
+    ]
     radius = max(1, round(0.16 * fps))
     count = 0
     for start, end in intervals(valid):
-        scene = np.array([heading.rotation(q) for q in cameras[start:end]], dtype=float)
         poses = frames[start:end]
+        if cameras is None:
+            basis = np.broadcast_to(np.eye(3), (len(poses), 3, 3))
+        else:
+            basis = np.array([heading.rotation(q) for q in cameras[start:end]], dtype=float)
         body = np.array([heading.rotation(f["quaternion"]) for f in poses])
-        scene_body = np.array(
-            [heading.matrix_quaternion(r) for r in scene @ body.transpose(0, 2, 1)]
+        orientations = np.array(
+            [heading.matrix_quaternion(r) for r in basis @ body.transpose(0, 2, 1)]
         )
-        hips = np.array([r @ hip_in_camera(f) for r, f in zip(scene, poses)])
+        hips = np.array([r @ hip_in_camera(f) for r, f in zip(basis, poses)])
         for i, frame in enumerate(poses):
             width = min(radius, i, len(poses) - 1 - i)
             if width == 0:
                 continue
             window = slice(i - width, i + width + 1)
-            dots = scene_body[window] @ scene_body[i]
+            dots = orientations[window] @ orientations[i]
             if np.min(np.abs(dots)) < np.cos(np.deg2rad(30)):
                 continue
             # Symmetric support preserves a constant-velocity turn or crossing.
             weights = (1 - (np.arange(-width, width + 1) / (radius + 1)) ** 2) ** 2
-            mean = (weights * np.sign(dots)) @ scene_body[window]
-            r = heading.rotation(mean / np.linalg.norm(mean)).T @ scene[i]
-            hip = scene[i].T @ np.average(hips[window], axis=0, weights=weights)
+            mean = (weights * np.sign(dots)) @ orientations[window]
+            r = heading.rotation(mean / np.linalg.norm(mean)).T @ basis[i]
+            hip = basis[i].T @ np.average(hips[window], axis=0, weights=weights)
             q = heading.matrix_quaternion(r)
             if q @ frame["quaternion"] < 0:
                 q = -q
