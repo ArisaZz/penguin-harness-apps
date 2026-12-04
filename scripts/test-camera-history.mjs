@@ -454,7 +454,7 @@ try {
     await page.getByRole("slider", { name: "回放帧" }).inputValue(),
     "1",
   );
-  for (const width of [1180, 768, 375]) {
+  for (const width of [1180, 851, 768, 375]) {
     await page.setViewportSize({ width, height: 850 });
     const boxes = await page.evaluate(() => {
       const rect = (selector) =>
@@ -473,7 +473,7 @@ try {
     assert.ok(await page.getByRole("button", { name: /新建任务/ }).isVisible());
     if (width > 850) {
       assert.ok(Math.abs(boxes.playerTop - boxes.graphTop) <= 1);
-      assert.ok(boxes.graphLeft >= boxes.playerRight);
+      assert.ok(boxes.graphLeft - boxes.playerRight >= 16);
     } else {
       assert.ok(await page.locator(".camera-player").isVisible());
       assert.ok(await page.locator("canvas.camera-3d").isHidden());

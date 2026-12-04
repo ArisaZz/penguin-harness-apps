@@ -127,6 +127,7 @@
 .camera-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: clamp(1rem, 2vw, 1.5rem);
 }
 .camera-preview-card,
 .camera-path-card {
@@ -138,9 +139,6 @@
     grid-template-rows: subgrid;
     grid-row: span 3;
     align-content: start;
-  }
-  .camera-path-card {
-    border-inline-start: 1px solid var(--camera-line);
   }
 }
 .camera-panel-heading {
