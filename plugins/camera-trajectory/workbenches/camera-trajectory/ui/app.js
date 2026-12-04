@@ -1222,32 +1222,32 @@ function displayMetrics(job) {
   const values = [
     [
       fixed
-        ? t("Ground pose coverage", "地面位姿覆盖率")
-        : t("Subject coverage", "主体观测覆盖率"),
-      fixed ? summary.pose_coverage : summary.subject_coverage,
-      "%",
-    ],
-    [
-      fixed
-        ? t("Ground CPU / frame", "地面求解 CPU / 帧")
-        : t("CPU / frame", "CPU / 帧"),
+        ? t("Ground tracking CPU per frame", "地面求解每帧 CPU")
+        : t("CPU per frame", "单帧 CPU"),
       summary.latency_ms,
       "ms",
       2,
     ],
     [
       fixed
-        ? t("PNG → ground JSON / frame", "PNG → 地面 JSON / 帧")
-        : t("PNG → JSON / frame", "PNG → JSON / 帧"),
+        ? t("PNG to ground JSON per frame", "PNG 到地面 JSON 每帧耗时")
+        : t("PNG to JSON per frame", "PNG 到 JSON 每帧耗时"),
       summary.input_to_output_ms,
       "ms",
       2,
     ],
     [
-      t("Background residual", "背景残差"),
+      t("Background residual", "背景模型残差"),
       summary.background_residual_px,
       "px",
       2,
+    ],
+    [
+      fixed
+        ? t("Ground pose coverage", "地面位姿覆盖")
+        : t("Subject coverage", "主体观测覆盖"),
+      fixed ? summary.pose_coverage : summary.subject_coverage,
+      "%",
     ],
     [
       t("Rotation jitter", "旋转高频能量"),
@@ -1255,21 +1255,27 @@ function displayMetrics(job) {
       "°²",
       3,
     ],
-    [
+  ];
+  if (Number.isFinite(lens?.focal_mm_equivalent))
+    values.push([
       t("Equivalent focal length", "等效焦距"),
-      lens?.focal_mm_equivalent,
+      lens.focal_mm_equivalent,
       "mm",
       1,
-    ],
-  ];
-  if (lens && lens.source !== "supplied-focal")
+    ]);
+  if (
+    lens &&
+    lens.source !== "supplied-focal" &&
+    Number.isFinite(lens.confidence)
+  )
     values.push([t("Focal confidence", "焦距可信度"), lens.confidence, "%"]);
   for (const [label, value, unit, digits] of values) {
-    if (!Number.isFinite(value)) continue;
-    const text =
-      unit === "%"
-        ? Math.round(value * 100) + "%"
-        : value.toFixed(digits) + " " + unit;
+    let text = "—";
+    if (Number.isFinite(value))
+      text =
+        unit === "%"
+          ? Math.round(value * 100) + "%"
+          : value.toFixed(digits) + " " + unit;
     metrics.append(
       node("div", {}, node("dt", {}, label), node("dd", {}, text)),
     );

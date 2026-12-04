@@ -188,6 +188,8 @@ try {
       world_status: "observable",
       world_unit: "relative",
       subject_coverage: 0.75,
+      background_residual_px: 0,
+      rotation_high_frequency_deg2: 1.125,
     },
   };
   const historyButton = page.getByRole("button", {
@@ -503,7 +505,14 @@ try {
   });
   await resultToggle.click();
   const plot = resultPanel.getByLabel("随时间变化的仰角和距离");
-  await resultPanel.getByText("75%", { exact: true }).waitFor();
+  const metricCells = resultPanel.locator(".camera-metrics");
+  assert.deepEqual(await metricCells.locator("dd").allTextContents(), [
+    "—",
+    "—",
+    "0.00 px",
+    "75%",
+    "1.125 °²",
+  ]);
   assert.ok(await resultPanel.locator(".camera-3d-help").isHidden());
   assert.equal(await page.locator(".camera-inspection > details").count(), 2);
   await plot.click({ position: { x: 8, y: 12 } });
@@ -565,6 +574,8 @@ try {
       ...job.summary,
       primary_output: "fixed_ground",
       pose_coverage: 0,
+      background_residual_px: null,
+      rotation_high_frequency_deg2: null,
     },
     subjectExport: "absent",
   };
@@ -585,7 +596,20 @@ try {
   assert.deepEqual(floorRequests, []);
   await resultToggle.click();
   assert.ok(await plot.isHidden());
-  assert.ok(await resultPanel.getByText("0%", { exact: true }).isVisible());
+  assert.deepEqual(await metricCells.locator("dt").allTextContents(), [
+    "地面求解每帧 CPU",
+    "PNG 到地面 JSON 每帧耗时",
+    "背景模型残差",
+    "地面位姿覆盖",
+    "旋转高频能量",
+  ]);
+  assert.deepEqual(await metricCells.locator("dd").allTextContents(), [
+    "—",
+    "—",
+    "—",
+    "0%",
+    "—",
+  ]);
   await resultToggle.click();
   await writeFile(
     join(fixedDir, "subject-trajectory.json"),

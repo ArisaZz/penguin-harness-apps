@@ -1,6 +1,6 @@
 {
   "name": "@penguinharness/camera-trajectory",
-  "version": "0.9.18",
+  "version": "0.9.19",
   "description": "Track scene and pelvis-relative camera motion from video or PNG sequences, register standing ground when observable, and export Blender animations.",
   "license": "Apache-2.0",
   "author": {

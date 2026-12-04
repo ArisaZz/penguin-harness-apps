@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "type": "module",
   "penguin": {
-    "version": "2026.12.04.17",
+    "version": "2026.12.04.18",
     "appCenter": {
       "show": true,
       "title": "Camera Trajectory",
