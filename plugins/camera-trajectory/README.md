@@ -4,11 +4,11 @@
 
 New jobs track the camera in a fixed ground frame from video or PNG sequences on a local CPU. The origin is the first supported camera projected onto the floor. Z points upward.
 
-## Fixed-ground tracking (0.9.20)
+## Fixed-ground tracking (0.9.21)
 
-Use automatic registration for square tiles, pavement directions or floor parallax verified against scene verticals. Ground distances in jobs submitted through the workbench use relative units. Unsupported frames carry null poses. The default JSON and Blender export use the same ground camera. Blender uses the longest contiguous supported span.
+Use automatic registration for square tiles, pavement directions or floor parallax verified against scene verticals. Ground distances in jobs submitted through the workbench use relative units. Unsupported frames carry null poses. The solver stores these ground poses for use in pelvis tracking.
 
-**Track camera** generates both the fixed-ground JSON and the camera-in-pelvis JSON in one job. Download them under **Export**. Playback opens in the pelvis frame when the subject result is ready. A failed pelvis stage can be retried separately, and saved 0.9.0 jobs can add the pelvis result on request. It includes the pelvis in ground coordinates where metric support is available. Elsewhere the relative result uses a camera-space subject estimate. Existing jobs keep their original conventions. Playback and retries for saved 0.9.2 jobs use the pelvis frame.
+**Track camera** generates both the fixed-ground JSON and the camera-in-pelvis JSON in one job. Under **Export**, download the camera-in-pelvis JSON or build the matching subject-relative Blender animation. Playback opens in the pelvis frame when the subject result is ready. A failed pelvis stage can be retried separately, and saved 0.9.0 jobs can add the pelvis result on request. It includes the pelvis in ground coordinates where metric support is available. Elsewhere the relative result uses a camera-space subject estimate. Existing jobs keep their original conventions. Playback and retries for saved 0.9.2 jobs use the pelvis frame.
 
 Open **Evolution history** to view the black capability-score curve through round 37 (holdout-v9, automatic video). Select or focus a point for its measurements and decision.
 
@@ -45,14 +45,14 @@ In the separately generated camera-in-pelvis JSON, each frame contains the camer
 
 Open **Task history** and select a job. Source footage and the trajectory share one playback timeline. On narrow screens, switch between them at the same frame. Open **Trajectory curves and solver details** to see elevation, distance and solver metrics together. Click the curve to seek. For fixed-ground jobs, the 3D view, top view and curves show the camera in the moving pelvis frame. Space plays or pauses, arrow keys step frames, and R resets the view.
 
-Download the trajectory JSON and the Blender script together, or build a world-space or subject-relative `.blend` in the workbench. Blender export uses `PENGUIN_CAMERA_BLENDER` or the server's Blender executable. The exporter supports Blender 4.2 LTS, 4.5 LTS and 5.3. JSON and script downloads are also available on hosts without Blender.
+Download the trajectory JSON and the Blender script together, or build a subject-relative `.blend` in the workbench. Blender export uses `PENGUIN_CAMERA_BLENDER` or the server's Blender executable. The exporter supports Blender 4.2 LTS, 4.5 LTS and 5.3. JSON and script downloads are also available on hosts without Blender.
 
 To validate an existing result and export it from the command line:
 
 ```bash
-python3 tools/verify_trajectory.py /path/to/trajectory.json
+python3 tools/verify_trajectory.py /path/to/subject-trajectory.json
 blender -b --python-exit-code 1 -P tools/blender_export.py -- \
-  --mode world --trajectory /path/to/trajectory.json --blend /path/to/camera-world.blend
+  --mode subject --trajectory /path/to/subject-trajectory.json --blend /path/to/camera-subject.blend
 ```
 
-Use the downloaded `subject-trajectory.json` with `--mode subject` to export the pelvis-relative animation. Historical evaluation results are available in the [reference audit](docs/reference-audit.md).
+Historical evaluation results are available in the [reference audit](docs/reference-audit.md).

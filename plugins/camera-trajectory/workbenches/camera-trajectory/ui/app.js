@@ -1329,18 +1329,6 @@ function displayMetrics(job) {
   quality.hidden = !quality.textContent;
   const subjectExports = node("div", { className: "camera-export-group" });
   const sceneExports = node("div", { className: "camera-export-group" });
-  const primaryGroup = fixed ? sceneExports : subjectExports;
-  primaryGroup.append(
-    link(
-      fixed
-        ? t("Fixed-ground JSON", "固定地面 JSON")
-        : job.variant === "subject_relative"
-          ? t("Camera in pelvis JSON", "相机相对骨盆 JSON")
-          : t("Trajectory JSON", "轨迹 JSON"),
-      job.id,
-      "trajectory?download=1",
-    ),
-  );
   if (fixed) {
     if (job.subjectExport === "available") {
       subjectExports.append(
@@ -1377,6 +1365,16 @@ function displayMetrics(job) {
       secondary.disabled = job.canDelete === false;
       recovery.append(secondary);
     }
+  } else {
+    subjectExports.append(
+      link(
+        job.variant === "subject_relative"
+          ? t("Camera in pelvis JSON", "相机相对骨盆 JSON")
+          : t("Trajectory JSON", "轨迹 JSON"),
+        job.id,
+        "trajectory?download=1",
+      ),
+    );
   }
 
   const all = job.blends ?? {};
@@ -1385,16 +1383,14 @@ function displayMetrics(job) {
     job.summary.world_status === "observable" ||
     (job.summary.world_status == null && Boolean(worldData));
   for (const [mode, standardLabel] of Object.entries(exportModes)) {
+    if (mode === "world" && (fixed || !worldAvailable)) continue;
     if (fixed && mode === "subject" && job.subjectExport !== "available")
       continue;
     const label =
-      fixed && mode === "world"
-        ? t("Fixed ground", "固定地面系")
-        : mode === "world" &&
-            (job.summary.world_unit === "relative" || worldData?.relativeScale)
-          ? t("World (relative scale)", "世界系（相对尺度）")
-          : standardLabel;
-    if (mode === "world" && !worldAvailable) continue;
+      mode === "world" &&
+      (job.summary.world_unit === "relative" || worldData?.relativeScale)
+        ? t("World (relative scale)", "世界系（相对尺度）")
+        : standardLabel;
     const group = mode === "subject" ? subjectExports : sceneExports;
     const endpoint = `blend?mode=${mode}`;
     if (all[mode] === "available") {

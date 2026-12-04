@@ -591,6 +591,11 @@ try {
   page.on("request", recordFloorRequests);
   await selectJob(fixedId);
   await page.getByText("在文件名旁补算骨盆轨迹后即可回放。").waitFor();
+  await showExports();
+  const exportControls = page.locator(
+    ".camera-actions a, .camera-actions button",
+  );
+  assert.deepEqual(await exportControls.allTextContents(), ["Blender 脚本"]);
   assert.ok(await page.getByRole("group", { name: "坐标系" }).isHidden());
   assert.ok(await page.locator("canvas.camera-3d").isHidden());
   assert.deepEqual(floorRequests, []);
@@ -621,9 +626,20 @@ try {
   );
   await writeFile(
     join(fixedDir, "job.json"),
-    JSON.stringify({ ...fixedJob, subjectExport: "available" }),
+    JSON.stringify({
+      ...fixedJob,
+      subjectExport: "available",
+      blends: { ...fixedJob.blends, world: "available" },
+    }),
   );
   await page.getByRole("heading", { name: "相机相对骨盆的轨迹" }).waitFor();
+  await showExports();
+  await page.getByRole("link", { name: "相机相对骨盆 JSON" }).waitFor();
+  assert.deepEqual(await exportControls.allTextContents(), [
+    "相机相对骨盆 JSON",
+    "生成相机相对人物 .blend",
+    "Blender 脚本",
+  ]);
   await page
     .locator(".camera-3d-distance")
     .filter({ hasText: "3.16 m" })
@@ -778,9 +794,11 @@ try {
       { timeout: 180_000 },
     );
     await showExports();
-    const link = page.locator('a[href$="/trajectory?download=1"]');
+    const relative = page.locator('a[href$="/subject?download=1"]');
+    await relative.waitFor({ timeout: 60000 });
+    const pelvisUrl = await relative.evaluate((a) => a.href);
     const actual = await (
-      await context.request.get(await link.evaluate((a) => a.href))
+      await client.get(new URL("trajectory", pelvisUrl).href)
     ).json();
     assert.equal(actual.frames.length, paths.length);
     const focal =
@@ -808,11 +826,7 @@ try {
         .count(),
       0,
     );
-    const relative = page.locator('a[href$="/subject?download=1"]');
-    await relative.waitFor({ timeout: 60000 });
-    const subject = await (
-      await client.get(await relative.evaluate((a) => a.href))
-    ).json();
+    const subject = await (await client.get(pelvisUrl)).json();
     assert.equal(subject.diagnostics.variant, "anatomical");
     await page.getByRole("heading", { name: "相机相对骨盆的轨迹" }).waitFor();
     const distance =
@@ -862,19 +876,17 @@ try {
       (name) =>
         document.querySelector(".camera-caption")?.textContent.includes(name) &&
         document.querySelector(".camera-status")?.textContent === "已完成" &&
-        document.querySelector('a[href$="/trajectory?download=1"]') != null,
+        document.querySelector('a[href$="/subject?download=1"]') != null,
       basename(video),
       { timeout: 180_000 },
     );
     await showExports();
-    const link = page.locator('a[href$="/trajectory?download=1"]');
-    const data = await (
-      await context.request.get(await link.evaluate((a) => a.href))
-    ).json();
     const pelvisLink = page.locator('a[href$="/subject?download=1"]');
     await pelvisLink.waitFor();
-    const pelvis = await (
-      await context.request.get(await pelvisLink.evaluate((a) => a.href))
+    const pelvisUrl = await pelvisLink.evaluate((a) => a.href);
+    const pelvis = await (await context.request.get(pelvisUrl)).json();
+    const data = await (
+      await context.request.get(new URL("trajectory", pelvisUrl).href)
     ).json();
     assert.equal(pelvis.primary_output, "subject_relative");
     assert.equal(pelvis.frames.length, data.frames.length);

@@ -4,13 +4,13 @@
 
 新任务使用固定地面作为相机参考系，在本地 CPU 上处理视频或PNG 序列。地面原点取首个有效相机中心在地面上的投影，Z 轴向上。人物移动、转身或离开画面都不会重新定义坐标轴。
 
-## 使用固定地面（0.9.20）
+## 使用固定地面（0.9.21）
 
 工作台会根据画面自动定位地面。地面位移使用相对单位。
 
-主 JSON 的 `primary_output` 为 `fixed_ground`。根级 `frames` 逐帧存储相机在地面系的位置及 wxyz 四元数。单位见 `unit`，缺少实测尺寸时为相对单位。关键帧、短间隔插值、缺测分别标为 `observed`、`interpolated`、`missing`。地面定位失败时位姿为空。Blender 默认导出最长连续有效区间。
+求解器内部使用的地面 JSON 的 `primary_output` 为 `fixed_ground`。根级 `frames` 逐帧存储相机在地面系的位置及 wxyz 四元数。单位见 `unit`，缺少实测尺寸时为相对单位。关键帧、短间隔插值、缺测分别标为 `observed`、`interpolated`、`missing`。地面定位失败时位姿为空。
 
-点击一次「反求轨迹」会依次生成固定地面 JSON 和相机相对骨盆 JSON，均可在顶部「导出」下载。骨盆结果就绪后，工作台自动显示相机相对人物的轨迹。骨盆求解失败或中断可单独重试，0.9.0 的地面任务可按需补算。米制地面有效时，两套位姿在同一地面系中换算。地面缺测或只有相对尺度时，使用相机坐标中的人体估计，并在 `relative_pose_source` 中标明。两种坐标系均支持导出 Blender 动画。0.9.2 创建的骨盆任务仍按骨盆坐标回放和重试。
+点击一次「反求轨迹」会依次生成固定地面 JSON 和相机相对骨盆 JSON。在顶部「导出」可下载相机相对骨盆 JSON，也可生成相机相对人物的 Blender 动画。骨盆结果就绪后，工作台自动显示相机相对人物的轨迹。骨盆求解失败或中断可单独重试，0.9.0 的地面任务可按需补算。米制地面有效时，两套位姿在同一地面系中换算。地面缺测或只有相对尺度时，使用相机坐标中的人体估计，并在 `relative_pose_source` 中标明。0.9.2 创建的骨盆任务仍按骨盆坐标回放和重试。
 
 展开「进化记录」可查看截至实验第 37 轮（holdout-v9「自动视频」）的综合能力分黑色折线。点击或聚焦节点可查看当轮的指标和取舍。
 
@@ -60,14 +60,14 @@ docker run --rm --network none --user "$(id -u):$(id -g)" \
 
 点击顶部「历史任务」选择素材。原片和轨迹共用时间线，窄屏可在同一帧切换两者。展开「轨迹曲线与求解详情」，可查看当前帧的仰角、距离和本次求解指标。点击曲线可跳到对应帧。固定地面任务的3D 视图、俯视图和曲线均以当帧骨盆为参考。空格键控制播放，方向键逐帧查看，R 键复位视角。
 
-可下载轨迹 JSON 和 Blender 脚本并放在同一目录，也可直接在工作台生成世界系或相对人物的 `.blend`。工作台使用服务端的 Blender，可通过 `PENGUIN_CAMERA_BLENDER` 指定可执行文件，支持 4.2 LTS、4.5 LTS 和 5.3。仅查看结果、下载 JSON 或脚本无需安装 Blender。
+可下载轨迹 JSON 和 Blender 脚本并放在同一目录，也可直接在工作台生成相机相对人物的 `.blend`。工作台使用服务端的 Blender，可通过 `PENGUIN_CAMERA_BLENDER` 指定可执行文件，支持 4.2 LTS、4.5 LTS 和 5.3。仅查看结果、下载 JSON 或脚本无需安装 Blender。
 
-校验已有轨迹并导出世界系动画：
+校验下载的骨盆轨迹并导出相对人物动画：
 
 ```bash
-python3 tools/verify_trajectory.py /path/to/trajectory.json
+python3 tools/verify_trajectory.py /path/to/subject-trajectory.json
 blender -b --python-exit-code 1 -P tools/blender_export.py -- \
-  --mode world --trajectory /path/to/trajectory.json --blend /path/to/camera-world.blend
+  --mode subject --trajectory /path/to/subject-trajectory.json --blend /path/to/camera-subject.blend
 ```
 
-相对人物动画使用下载的 `subject-trajectory.json` 和 `--mode subject`。旧求解器的评测结果见[历史核验记录](docs/reference-audit.md)。
+旧求解器的评测结果见[历史核验记录](docs/reference-audit.md)。
