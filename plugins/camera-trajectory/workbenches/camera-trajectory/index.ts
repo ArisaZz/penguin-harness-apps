@@ -19,13 +19,13 @@ import type {
   WorkbenchResponse,
 } from "@prismshadow/penguin-server/plugin";
 type Command = [program: string, ...args: string[]];
-import { cameraEnvironment } from "./environment.js";
+import { cameraInstallation } from "./installation.js";
 import { atomicJson, readJson } from "./storage.js";
 
 const run = promisify(execFile);
 const handlerDir = path.dirname(fileURLToPath(import.meta.url));
 const sourceTools = path.join(handlerDir, "tools");
-const tools = existsSync(sourceTools)
+const bundledTools = existsSync(sourceTools)
   ? sourceTools
   : path.resolve(handlerDir, "..", "..", "tools");
 const maxUpload = 48 * 1024 * 1024;
@@ -314,8 +314,13 @@ export default {
         const host = ctx.use.host;
         const { dataDir } = host.dataPaths();
         const root = path.join(dataDir, "jobs");
-        const environment = process.env;
-        const runtime = cameraEnvironment(environment, tools);
+        const installation = cameraInstallation(
+          dataDir,
+          bundledTools,
+          process.env,
+          handlerDir,
+        );
+        const runtime = installation.runtime;
         const queue: Work[] = [];
         const uploads = new Map<string, Upload>();
         const owned = new Set<string>();
@@ -419,7 +424,7 @@ export default {
           const result = run(program, args, {
             cwd,
             // The host watches installed workbench sources and reloads on new files.
-            env: { ...environment, PYTHONDONTWRITEBYTECODE: "1" },
+            env: { ...runtime.commandEnv(), PYTHONDONTWRITEBYTECODE: "1" },
             signal: controller?.signal,
             timeout,
             maxBuffer: 512 * 1024,
@@ -474,7 +479,7 @@ export default {
             "--python-exit-code",
             "1",
             "-P",
-            path.join(tools, "blender_export.py"),
+            path.join(runtime.tools(), "blender_export.py"),
             "--",
             "--trajectory",
             path.join(
@@ -533,7 +538,7 @@ export default {
             await command(
               [
                 runtime.python(),
-                path.join(tools, "ground_solver.py"),
+                path.join(runtime.tools(), "ground_solver.py"),
                 "--images",
                 path.join(dir, "images"),
                 "--intrinsics",
@@ -550,7 +555,7 @@ export default {
             await command(
               [
                 runtime.python(),
-                path.join(tools, "verify_trajectory.py"),
+                path.join(runtime.tools(), "verify_trajectory.py"),
                 output,
               ],
               dir,
@@ -583,7 +588,7 @@ export default {
                 const result = await command(
                   [
                     python,
-                    path.join(tools, "decode_video.py"),
+                    path.join(runtime.tools(), "decode_video.py"),
                     path.join(dir, "input." + job.container),
                     images,
                     "--max-frames",
@@ -613,7 +618,7 @@ export default {
               [
                 python,
                 path.join(
-                  tools,
+                  runtime.tools(),
                   job.variant === "fixed_ground"
                     ? "ground_solver.py"
                     : "pelvis_solver.py",
@@ -644,7 +649,11 @@ export default {
             job.status = "checking";
             await save(job);
             const validated = await command(
-              [python, path.join(tools, "verify_trajectory.py"), output],
+              [
+                python,
+                path.join(runtime.tools(), "verify_trajectory.py"),
+                output,
+              ],
               dir,
             );
             job.summary = {
@@ -695,6 +704,7 @@ export default {
 
         ctx.effect(() => {
           disposed = true;
+          installation.dispose();
           controller?.abort();
           for (const [id, upload] of uploads) {
             if (!upload.busy)
@@ -986,10 +996,28 @@ export default {
           ) {
             return { status: 410, body: { error: "solver_removed" } };
           }
-          if (request.path === "/environment" && request.method === "GET") {
+          const install = /^\/environment\/install\/([^/]+)$/.exec(
+            request.path,
+          );
+          if (install && request.method === "POST")
+            return installation.start(install[1]);
+          if (
+            request.path === "/environment/installation" &&
+            request.method === "GET"
+          )
             return {
               headers: { "cache-control": "no-store" },
-              body: await runtime.check(request.query.refresh === "1"),
+              body: installation.status(),
+            };
+          if (request.path === "/environment" && request.method === "GET") {
+            const report = await runtime.check(request.query.refresh === "1");
+            return {
+              headers: { "cache-control": "no-store" },
+              body: {
+                ...report,
+                installable: installation.available(report),
+                installation: installation.status(),
+              },
             };
           }
           if (request.path === "/jobs" && request.method === "GET") {
@@ -1223,7 +1251,7 @@ export default {
           }
           if (artifact === "script") {
             return sendFile(
-              path.join(tools, "blender_export.py"),
+              path.join(runtime.tools(), "blender_export.py"),
               "text/plain; charset=utf-8",
               request,
               "build_camera_in_blender.py",

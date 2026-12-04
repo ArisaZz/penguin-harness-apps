@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { access } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -61,9 +61,26 @@ type Check = {
   expected?: string;
 };
 
-export function cameraEnvironment(env: NodeJS.ProcessEnv, tools: string) {
-  const blender = () => blenderExecutable(env);
+export type ManagedPaths = Partial<
+  Record<"python" | "video" | "blender" | "tools", string>
+>;
+
+export function cameraEnvironment(
+  env: NodeJS.ProcessEnv,
+  bundledTools: string,
+  paths: ManagedPaths = {},
+) {
+  const tools = () => paths.tools ?? bundledTools;
+  const commandEnv = () =>
+    paths.video
+      ? {
+          ...env,
+          PATH: [paths.video, env.PATH].filter(Boolean).join(path.delimiter),
+        }
+      : env;
+  const blender = () => paths.blender ?? blenderExecutable(env);
   function python() {
+    if (paths.python) return paths.python;
     if (env.PENGUIN_CAMERA_PYTHON) return env.PENGUIN_CAMERA_PYTHON;
     if (env.PENGUIN_HOME) {
       const venv = path.join(
@@ -84,7 +101,7 @@ export function cameraEnvironment(env: NodeJS.ProcessEnv, tools: string) {
   async function version(executable: string, flag: string, pattern: RegExp) {
     try {
       const { stdout, stderr } = await run(executable, [flag], {
-        env,
+        env: commandEnv(),
         timeout: 10_000,
         maxBuffer: 128 * 1024,
         encoding: "utf8",
@@ -124,9 +141,13 @@ export function cameraEnvironment(env: NodeJS.ProcessEnv, tools: string) {
       try {
         const { stdout } = await run(
           executable,
-          ["-B", path.join(tools, "check_environment.py")],
+          ["-B", path.join(tools(), "check_environment.py")],
           {
-            env: { ...env, OPENBLAS_NUM_THREADS: "1", OMP_NUM_THREADS: "1" },
+            env: {
+              ...commandEnv(),
+              OPENBLAS_NUM_THREADS: "1",
+              OMP_NUM_THREADS: "1",
+            },
             timeout: 20_000,
             maxBuffer: 128 * 1024,
             encoding: "utf8",
@@ -144,6 +165,15 @@ export function cameraEnvironment(env: NodeJS.ProcessEnv, tools: string) {
         };
       }
     }
+    // These files can be repaired before an interpreter is available.
+    const missing = [
+      "check_environment.py",
+      "requirements.txt",
+      "ground_solver.py",
+      "verify_trajectory.py",
+    ].filter((file) => !existsSync(path.join(tools(), file)));
+    if (missing.length)
+      checks.solver = { status: "error", detail: missing.join(", ") };
     return { executable, checks };
   }
 
@@ -155,7 +185,7 @@ export function cameraEnvironment(env: NodeJS.ProcessEnv, tools: string) {
         version("ffmpeg", "-version", /^ffmpeg version (\S+)/m),
         version("ffprobe", "-version", /^ffprobe version (\S+)/m),
         version(executable, "--version", /^Blender ([^\r\n]+)/m),
-        access(path.join(tools, "blender_export.py"), constants.R_OK).then(
+        access(path.join(tools(), "blender_export.py"), constants.R_OK).then(
           () => true,
           () => false,
         ),
@@ -208,5 +238,5 @@ export function cameraEnvironment(env: NodeJS.ProcessEnv, tools: string) {
       });
     return pending;
   }
-  return { blender, python, check };
+  return { blender, python, tools, commandEnv, check };
 }

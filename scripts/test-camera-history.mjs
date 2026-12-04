@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import {
+  cp,
   mkdir,
   mkdtemp,
   readFile,
   readdir,
   rm,
-  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -33,7 +33,10 @@ const bundle = await rolldown({
 });
 await bundle.write({ file: entry, format: "esm" });
 await bundle.close();
-await symlink(join(source, "tools"), join(temp, "tools"), "dir");
+await cp(join(source, "tools"), join(temp, "tools"), { recursive: true });
+await cp(join(source, "runtime-recovery"), join(temp, "runtime-recovery"), {
+  recursive: true,
+});
 const { default: plugin } = await import(pathToFileURL(entry));
 let dispose;
 const logs = [];
@@ -224,10 +227,56 @@ try {
     await recheck.click();
     const report = await (await result).json();
     await page.waitForFunction(
-      () => !document.querySelector(".camera-environment button").disabled,
+      () =>
+        !document.querySelector(
+          ".camera-environment .camera-card-body > button",
+        ).disabled,
     );
     return report;
   }
+  assert.equal(
+    (
+      await context.request.post(origin + "/api/environment/install/unknown")
+    ).status(),
+    400,
+  );
+  assert.equal(
+    (
+      await context.request.post(origin + "/api/environment/install/tools")
+    ).status(),
+    409,
+  );
+  await rm(join(temp, "tools", "blender_export.py"));
+  await writeFile(
+    join(temp, "tools", "weights", "pelvis-heading.onnx.b64"),
+    "damaged test weight",
+  );
+  const incomplete = await checkAgain();
+  if (initial.checks.models.status === "ok")
+    assert.equal(incomplete.checks.models.status, "error");
+  assert.ok(incomplete.installable.includes("tools"));
+  const recovery = join(temp, "runtime-recovery/0.part");
+  await writeFile(recovery, "damaged test archive");
+  await environment.getByRole("button", { name: "修复脚本和模型权重" }).click();
+  await environment
+    .getByText(/失败.*Damaged bundled recovery archive/)
+    .waitFor();
+  assert.equal(
+    (await (await context.request.get(origin + "/api/environment")).json())
+      .checks.exportScript.status,
+    "error",
+  );
+  await cp(join(source, "runtime-recovery/0.part"), recovery);
+  await environment.getByRole("button", { name: "修复脚本和模型权重" }).click();
+  await environment
+    .getByText("修复脚本和模型权重 · 已通过验证", { exact: true })
+    .waitFor();
+  const restored = await (
+    await context.request.get(origin + "/api/environment")
+  ).json();
+  assert.equal(restored.checks.exportScript.status, "ok");
+  assert.equal(restored.checks.models.status, initial.checks.models.status);
+  assert.ok(!restored.installable.includes("tools"));
   const original = {
     PATH: process.env.PATH,
     PENGUIN_CAMERA_PYTHON: process.env.PENGUIN_CAMERA_PYTHON,
@@ -241,7 +290,11 @@ try {
     assert.equal(noPython.checks.models.status, "skipped");
     assert.equal(noPython.ready.blend, initial.ready.blend);
     assert.ok(await submit.isDisabled());
-    assert.match(await environment.innerText(), /PENGUIN_CAMERA_PYTHON/);
+    assert.ok(
+      await environment
+        .getByRole("button", { name: "安装 Python 和反求依赖" })
+        .isVisible(),
+    );
     for (const route of ["videos?size=10&name=test.mp4", "sequences?count=2"]) {
       const refused = await context.request.post(origin + "/api/" + route);
       assert.equal(refused.status(), 503);

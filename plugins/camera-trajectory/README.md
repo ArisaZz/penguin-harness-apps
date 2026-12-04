@@ -4,7 +4,7 @@
 
 New jobs track the camera in a fixed ground frame from video or PNG sequences on a local CPU. The origin is the first supported camera projected onto the floor. Z points upward.
 
-## Fixed-ground tracking (0.9.16)
+## Fixed-ground tracking (0.9.17)
 
 Use automatic registration for square tiles, pavement directions or floor parallax verified against scene verticals. Ground distances in jobs submitted through the workbench use relative units. Unsupported frames carry null poses. The default JSON and Blender export use the same ground camera. Blender uses the longest contiguous supported span.
 
@@ -18,7 +18,7 @@ Run `npm ci` and `npm run build:desks` from the repository root, then register t
 
 Version 0.7.12 learns a signed pelvis azimuth from the existing head, hip and foot features. The anatomical solver checks the agreement of successive body observations and applies a stationary-pose constraint when image changes are confined to the head. Sustained occlusion uses the previous sequence decoder. The output records `diagnostics.part_heading_enabled` and per-frame `stationary_root_weight` when a hold is applied.
 
-Expand **Environment check** under **New task** to inspect the server interpreter, packages, tracking scripts, CPU weights, video tools and Blender. Choose **Check again** after fixing a dependency. PNG input can run without the video decoder. Tracking and JSON downloads can run without Blender. Working versions that differ from the tested dependencies are flagged.
+Expand **Environment check** under **New task** to inspect the server interpreter, packages, tracking scripts, CPU weights, video tools and Blender. Missing items offer installation of Python 3.11 and its tracking packages, FFmpeg and ffprobe, or Blender. Downloads go into the workbench data directory and become active only after verification, including after restart. Bundled scripts and weights can be restored offline. Failed installations show the cause and can be retried. Platforms without a compatible download show manual setup instructions. PNG input can run without the video decoder. Tracking and JSON downloads can run without Blender. Working versions that differ from the tested dependencies are flagged.
 
 ## Track a video
 

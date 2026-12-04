@@ -490,6 +490,9 @@
   font-size: 0.82rem;
   color: var(--camera-muted);
 }
+.camera-environment-checks button {
+  margin: 0.25rem 0.5rem;
+}
 .camera-environment-status {
   margin-inline-start: 0.75rem;
   font-weight: 400;

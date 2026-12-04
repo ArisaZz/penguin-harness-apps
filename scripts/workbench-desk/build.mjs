@@ -1,5 +1,16 @@
 /** Install the shared desk sources beside each standalone workbench before it is packed. */
-import { copyFile, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  cp,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+
+import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 
 const shared = new URL("./", import.meta.url);
 const deskApps = [
@@ -84,3 +95,37 @@ for (const file of [
 await cp(new URL("tools/weights/", camera), new URL("weights/", cameraTools), {
   recursive: true,
 });
+
+// A standalone workbench can restore its shipped scripts and weights offline.
+const recoveryFiles = {};
+for (const dir of ["", "weights/"]) {
+  for (const entry of await readdir(new URL(dir, cameraTools), {
+    withFileTypes: true,
+  })) {
+    if (entry.isFile())
+      recoveryFiles[dir + entry.name] = await readFile(
+        new URL(dir + entry.name, cameraTools),
+        "utf8",
+      );
+  }
+}
+const recovery = gzipSync(JSON.stringify(recoveryFiles));
+// Workbench archives allow at most 5 MiB per entry.
+const recoveryDir = new URL("../runtime-recovery/", cameraTools);
+await rm(recoveryDir, { recursive: true, force: true });
+await mkdir(recoveryDir, { recursive: true });
+const chunkBytes = 4 * 1024 * 1024;
+const parts = Math.ceil(recovery.length / chunkBytes);
+for (let i = 0; i < parts; i++) {
+  await writeFile(
+    new URL(i + ".part", recoveryDir),
+    recovery.subarray(i * chunkBytes, (i + 1) * chunkBytes),
+  );
+}
+await writeFile(
+  new URL("manifest.json", recoveryDir),
+  JSON.stringify({
+    parts,
+    sha256: createHash("sha256").update(recovery).digest("hex"),
+  }),
+);

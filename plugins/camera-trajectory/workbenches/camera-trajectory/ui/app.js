@@ -440,6 +440,19 @@ const checkEnvironment = button(
   t("Check again", "重新检查"),
   () => void refreshEnvironment(true),
 );
+const installNotice = node("p", {
+  className: "hint",
+  role: "status",
+  hidden: true,
+});
+const installHint = hint(
+  t(
+    "Dependencies download into this workbench. Bundled files can be restored offline.",
+    "依赖将下载到此工作台。随包脚本和权重可离线修复。",
+  ),
+);
+let installationTimer;
+let startingInstall = false;
 const environmentCard = node(
   "details",
   { className: "camera-environment" },
@@ -448,6 +461,7 @@ const environmentCard = node(
     "div",
     { className: "camera-card-body" },
     environmentChecks,
+    installNotice,
     checkEnvironment,
   ),
 );
@@ -916,6 +930,97 @@ const checkLabels = {
   skipped: t("Dependency unavailable", "前置依赖未就绪"),
 };
 
+const installGroups = {
+  python: t("Install Python and tracking packages", "安装 Python 和反求依赖"),
+  video: t("Install FFmpeg and ffprobe", "安装 FFmpeg 和 ffprobe"),
+  blender: t("Install Blender", "安装 Blender"),
+  tools: t("Restore bundled tools and weights", "修复脚本和模型权重"),
+};
+const installGroupFor = {
+  python: "python",
+  numpy: "python",
+  opencv: "python",
+  ffmpeg: "video",
+  ffprobe: "video",
+  blender: "blender",
+  solver: "tools",
+  decoder: "tools",
+  models: "tools",
+  exportScript: "tools",
+};
+const installSteps = {
+  prepare: t("Preparing installation", "正在准备安装"),
+  restore: t("Restoring bundled files", "正在恢复随包文件"),
+  python: t("Preparing Python 3.11", "正在配置 Python 3.11"),
+  packages: t("Installing NumPy and OpenCV", "正在安装 NumPy 和 OpenCV"),
+  ffmpeg: t("Downloading FFmpeg", "正在下载 FFmpeg"),
+  ffprobe: t("Downloading ffprobe", "正在下载 ffprobe"),
+  blender: t("Downloading Blender", "正在下载 Blender"),
+  extract: t("Unpacking Blender", "正在解压 Blender"),
+  verify: t("Verifying installation", "正在验证安装"),
+};
+function showInstallation(state) {
+  clearTimeout(installationTimer);
+  installNotice.hidden = !state || state.state === "idle";
+  if (installNotice.hidden) return;
+  const group = installGroups[state.component];
+  if (state.state === "running") {
+    installNotice.textContent =
+      installSteps[state.step] || installSteps.prepare;
+    for (const b of environmentChecks.querySelectorAll("button"))
+      b.disabled = true;
+    installationTimer = setTimeout(pollInstallation, 1200);
+  } else {
+    installNotice.textContent =
+      group +
+      " · " +
+      (state.state === "completed"
+        ? t("Verified", "已通过验证")
+        : t("Failed", "失败") + " · " + state.detail);
+  }
+}
+async function pollInstallation() {
+  try {
+    const state = await api("environment/installation");
+    if (state.state === "running") showInstallation(state);
+    else await refreshEnvironment(true);
+  } catch {
+    installNotice.textContent = t(
+      "Reconnecting to installation…",
+      "正在重新连接安装任务…",
+    );
+    installationTimer = setTimeout(pollInstallation, 3000);
+  }
+}
+async function installComponent(group) {
+  if (startingInstall) return;
+  startingInstall = true;
+  for (const b of environmentChecks.querySelectorAll("button"))
+    b.disabled = true;
+  try {
+    showInstallation(
+      await api("environment/install/" + group, { method: "POST" }),
+    );
+  } catch (error) {
+    await refreshEnvironment();
+    if (runtime?.installation?.state !== "running") {
+      installNotice.hidden = false;
+      installNotice.textContent =
+        error.message === "install_not_needed"
+          ? t(
+              "Check again for available installations.",
+              "请重新检查可安装的缺项。",
+            )
+          : t(
+              "Could not start installation. Check the connection and retry.",
+              "未能启动安装，请检查连接后重试。",
+            );
+    }
+  } finally {
+    startingInstall = false;
+  }
+}
+
 function updateEnvironmentState() {
   const ready = runtime?.ready[sourceInput.value];
   submitSequence.disabled =
@@ -952,6 +1057,7 @@ async function refreshEnvironment(force = false) {
   try {
     runtime = await api(force ? "environment?refresh=1" : "environment");
     const { checks } = runtime;
+    const offered = new Set(runtime.installable);
     environmentChecks.replaceChildren(
       ...Object.entries(environmentLabels).map(([key, [label, fix]]) => {
         const { status, detail, expected } = checks[key];
@@ -964,16 +1070,30 @@ async function refreshEnvironment(force = false) {
         ];
         if (key === "python" || key === "blender")
           text.push(runtime[key].executable);
-        if (status === "error") text.push(fix);
+        const group = installGroupFor[key];
+        if (status === "error" && !runtime.installable.includes(group))
+          text.push(fix);
+        const install =
+          status === "error" && offered.delete(group)
+            ? button(installGroups[group], () => void installComponent(group))
+            : null;
         return node(
           "li",
           {},
           node("strong", {}, label),
           " · " + text.filter(Boolean).join(" · "),
+          install,
         );
       }),
     );
-    if (!runtime.ready[sourceInput.value]) environmentCard.open = true;
+    if (runtime.installable.length) environmentChecks.after(installHint);
+    else installHint.remove();
+    showInstallation(runtime.installation);
+    if (
+      !runtime.ready[sourceInput.value] ||
+      runtime.installation?.state === "running"
+    )
+      environmentCard.open = true;
   } catch {
     runtime = null;
     environmentChecks.replaceChildren();
