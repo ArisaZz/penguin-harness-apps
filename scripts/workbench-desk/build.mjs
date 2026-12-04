@@ -24,6 +24,7 @@ const camera = new URL("../../plugins/camera-trajectory/", shared);
 for (const file of [
   "evolution.json",
   "pelvis-trials.json",
+  "pelvis-convergence.svg",
   "pelvis-heading.json",
   "pelvis-inclination.json",
   "pelvis-recovery.json",

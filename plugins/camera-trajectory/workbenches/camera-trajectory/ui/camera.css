@@ -661,141 +661,31 @@
 .camera-evolution h3 {
   font-size: 1.05rem;
 }
-.evolution-intro,
+.evo-original,
+.evo-original img {
+  display: block;
+  width: 100%;
+}
+.evo-original {
+  margin-block: 0.45rem 0.8rem;
+}
+.evo-stage-picker {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.65rem;
+  font-size: 0.85rem;
+}
+.evo-stage-picker select {
+  width: auto;
+}
 .evo-detail small,
 .evo-method {
   color: var(--camera-muted);
 }
-.evolution-intro {
-  margin: 0.3rem 0 1rem;
-  font-size: 0.85rem;
-}
-.evo-paper {
-  container-type: inline-size;
-  margin: 0;
-  background: #fff;
-  color: #000;
-}
-.evo-paper figcaption {
-  text-align: center;
-  font:
-    400 max(0.9rem, 1.852cqi) / 1.25 "DejaVu Sans",
-    sans-serif;
-}
-.evo-swipe {
-  display: none;
-}
-@container (max-width: 41.99rem) {
-  .evo-swipe {
-    display: block;
-    color: #555;
-    text-align: center;
-    padding-block: 0.2rem;
-  }
-}
-.evo-figure-scroll {
-  max-width: 100%;
-  overflow-x: auto;
-  background: #fff;
-}
-.evo-figure {
-  display: block;
-  width: 100%;
-  min-width: 42rem;
-  height: auto;
-  background: #fff;
-  color: #000;
-  font:
-    10px "DejaVu Sans",
-    sans-serif;
-  fill: currentColor;
-}
-.evo-figure text {
-  font: inherit;
-}
-.evo-grid {
-  stroke: #b0b0b0;
-  stroke-opacity: 0.25;
-  stroke-width: 0.8;
-}
-.evo-frame,
-.evo-tick {
-  fill: none;
-  stroke: #000;
-  stroke-width: 0.8;
-}
-.evo-figure .previous {
-  color: #a04e33;
-}
-.evo-figure .current {
-  color: #146b72;
-}
-.evo-series {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.7;
-  stroke-linejoin: round;
-}
-.evo-series.previous {
-  stroke-dasharray: 6.29 2.72;
-}
-.evo-series.current {
-  stroke-linecap: square;
-}
-.evo-marker {
-  fill: currentColor;
-  stroke: currentColor;
-  stroke-width: 1;
-}
-.evo-limit {
-  stroke: #555;
-  stroke-dasharray: 2 3;
-  stroke-width: 0.8;
-}
-.evo-point {
+.evo-archive > summary {
+  width: fit-content;
   cursor: pointer;
-  outline: none;
-}
-.evo-hit {
-  fill: transparent;
-}
-.evo-focus {
-  fill: none;
-  stroke: transparent;
-}
-.evo-point:focus-visible .evo-focus,
-.evo-point:hover .evo-focus {
-  stroke: #222;
-}
-.evo-legend {
-  pointer-events: none;
-}
-.evo-controls,
-.evo-controls label,
-.evo-readout {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 0.35rem 0.8rem;
-}
-.evo-controls {
-  margin-top: 0.65rem;
-  font-size: 0.83rem;
-  color: var(--camera-muted);
-}
-.evo-controls label {
-  align-items: center;
-  gap: 0.45rem;
-}
-.evo-controls select {
-  width: auto;
-  max-width: 100%;
-  font: inherit;
-}
-.evo-readout {
-  margin-inline-start: auto;
-  font-variant-numeric: tabular-nums;
-  color: var(--wb-fg);
 }
 .evo-detail h4 {
   font-size: 0.98rem;

@@ -59,6 +59,7 @@ const mime = {
   ".js": "text/javascript",
   ".css": "text/css",
   ".json": "application/json",
+  ".svg": "image/svg+xml",
 };
 const server = createServer(async (request, response) => {
   try {
@@ -217,119 +218,43 @@ try {
   );
   await page.getByText("实验记录", { exact: true }).click();
   const experiments = page.locator(".camera-evolution");
-  await experiments
-    .getByRole("heading", { name: "轨迹反求优化历程" })
-    .waitFor();
-  await experiments.getByRole("button", { name: "重试" }).click();
-  const scoreChart = experiments.getByRole("group", { name: "综合得分" });
-  await scoreChart.waitFor();
-  assert.equal(await experiments.locator("svg.evo-figure").count(), 1);
-  const plots = experiments.locator(".evo-axes");
-  const metric = experiments.getByRole("combobox", { name: "对照指标" });
-  assert.equal(await metric.inputValue(), "rotation_deg");
-  assert.equal(await plots.count(), 2);
-  for (const plot of await plots.all()) {
-    assert.equal(await plot.getByRole("button").count(), 10);
-    const curves = await plot.locator("polyline").evaluateAll((lines) =>
-      lines.map((line) => ({
-        color: getComputedStyle(line).stroke,
-        dash: getComputedStyle(line).strokeDasharray,
-        xy: [...line.points].map(({ x, y }) => [x, y]),
-      })),
-    );
-    const [previous, current] = curves;
-    assert.equal(curves.length, 2);
-    assert.equal(previous.color, "rgb(160, 78, 51)");
-    assert.notEqual(previous.dash, "none");
-    assert.equal(current.color, "rgb(20, 107, 114)");
-    assert.equal(current.dash, "none");
-    assert.deepEqual(
-      previous.xy.map((point) => point[0]),
-      current.xy.slice(1).map((point) => point[0]),
-    );
-    assert.deepEqual(
-      previous.xy.map((point) => point[1]),
-      current.xy.slice(0, -1).map((point) => point[1]),
-    );
-    assert.equal(
-      await plot.locator(":scope > circle.evo-marker.previous").count(),
-      9,
-    );
-    assert.equal(
-      await plot.locator(":scope > rect.evo-marker.current").count(),
-      10,
-    );
-  }
-  await metric.selectOption("latency");
-  const result = await context.request.get(
-    origin + "/ui/evolution-replay.json",
+  await experiments.getByRole("heading", { name: "五轮 CPU 实验" }).waitFor();
+  const figure = experiments.getByRole("img", { name: /五轮 CPU 实验原图/ });
+  await figure.evaluate((img) => img.decode());
+  const imageURL = await figure.evaluate((img) => img.currentSrc);
+  const response = await context.request.get(imageURL);
+  assert.ok(response.ok());
+  assert.deepEqual(
+    await response.body(),
+    await readFile(join(source, "../../docs/pelvis-convergence.svg")),
   );
-  assert.ok(result.ok());
-  const report = await result.json();
-  const clips = Object.keys(report.clips);
-  assert.equal(clips.length, 4);
-  const frameCount = clips.reduce((n, key) => n + report.clips[key].frames, 0);
-  assert.equal(frameCount, 550);
-  for (const [id, stage] of Object.entries(report.stages)) {
-    const values = clips.map((key) => stage.clips[key]);
-    const mean = (fn) =>
-      values.reduce((n, clip) => n + fn(clip), 0) / clips.length;
-    const ms = values.reduce((n, clip) => n + clip.elapsed_ms, 0) / frameCount;
-    const expected =
-      100 / (mean((c) => c.ate_cm) + 0.001) +
-      10 / (mean((c) => c.rotation_deg) + 0.001) +
-      10 /
-        (mean((c) => Math.hypot(c.rpe_translation_cm, c.rpe_rotation_deg)) +
-          0.001) -
-      Math.log(ms);
-    await scoreChart.locator('[data-stage="' + id + '"]').click();
-    assert.deepEqual(
-      await experiments.locator(".evo-readout strong").allTextContents(),
-      [expected.toFixed(2), ms.toFixed(2) + " ms"],
-    );
-  }
-  const forest = scoreChart.locator('[data-stage="distant"]');
-  await forest.focus();
-  await page.keyboard.press("Enter");
-  const detail = experiments.locator(".evo-detail");
-  await detail.getByText("03-forest-crossing.mp4", { exact: true }).waitFor();
-  await detail.getByText("91.87°", { exact: true }).waitFor();
-  await detail.getByText("0.76°", { exact: true }).waitFor();
   assert.equal(
-    await experiments
-      .locator('[data-stage="distant"][aria-pressed="true"]')
-      .count(),
-    2,
-  );
-  assert.equal(await experiments.locator(".evo-limit").count(), 1);
-  await metric.selectOption("rotation_deg");
-  const rotations = experiments.getByRole("group", { name: "旋转误差" });
-  await rotations.waitFor();
-  assert.equal(await experiments.locator(".evo-limit").count(), 0);
-  assert.equal(
-    await rotations
-      .locator('[data-stage="distant"]')
-      .getAttribute("aria-pressed"),
-    "true",
+    await experiments.getByRole("link").getAttribute("href"),
+    imageURL,
   );
   await page.setViewportSize({ width: 375, height: 850 });
-  await rotations.locator('[data-stage="floor"]').click();
-  await detail.getByText("1.12 m", { exact: true }).waitFor();
   assert.ok(
-    await experiments.evaluate(
-      (el) =>
-        el.getBoundingClientRect().right <= innerWidth &&
-        document.documentElement.scrollWidth <= innerWidth,
+    await figure.evaluate(
+      (img) =>
+        img.naturalWidth > 0 && img.getBoundingClientRect().right <= innerWidth,
     ),
   );
-  await scoreChart.locator('[data-stage="baseline"]').click();
-  await detail.getByRole("heading", { name: "初始骨盆系求解" }).waitFor();
+  await experiments.getByText("九阶段优化记录", { exact: true }).click();
+  await experiments.getByRole("button", { name: "重试" }).click();
+  const stage = experiments.getByRole("combobox", { name: "优化阶段" });
+  await stage.selectOption("distant");
+  await experiments
+    .getByText("03-forest-crossing.mp4", { exact: true })
+    .waitFor();
+  await stage.selectOption("floor");
+  await experiments.getByText("1.12 m", { exact: true }).waitFor();
+  await experiments.getByText("回测与评分口径", { exact: true }).click();
+  assert.ok(
+    await experiments
+      .getByRole("link", { name: "下载逐片回测数据" })
+      .isVisible(),
+  );
   await page.setViewportSize({ width: 1180, height: 850 });
-  assert.ok(
-    !/五轮 CPU|留出集对比|\b\d+\.\d+\.\d+\b/.test(
-      await experiments.textContent(),
-    ),
-  );
   await page.getByText("实验记录", { exact: true }).click();
   for (const [method, route, status, error] of [
     ["POST", "jobs", 410, "solver_removed"],
