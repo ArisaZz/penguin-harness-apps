@@ -592,9 +592,9 @@ try {
   await selectJob(fixedId);
   await page.getByText("在文件名旁补算骨盆轨迹后即可回放。").waitFor();
   await showExports();
-  const exportControls = page.locator(
-    ".camera-actions a, .camera-actions button",
-  );
+  const exportControls = page
+    .locator(".camera-export-menu")
+    .locator("a, button");
   assert.deepEqual(await exportControls.allTextContents(), ["Blender 脚本"]);
   assert.ok(await page.getByRole("group", { name: "坐标系" }).isHidden());
   assert.ok(await page.locator("canvas.camera-3d").isHidden());

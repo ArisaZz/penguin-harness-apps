@@ -744,17 +744,7 @@ const exportMenu = node(
   "details",
   { className: "camera-export" },
   exportTrigger,
-  node(
-    "div",
-    { className: "camera-export-menu" },
-    actions,
-    button(t("Environment check", "环境自检"), () => {
-      exportMenu.open = false;
-      setFormOpen(true);
-      environmentCard.open = true;
-      environmentCard.querySelector("summary").focus();
-    }),
-  ),
+  node("div", { className: "camera-export-menu" }, actions),
 );
 document.addEventListener("click", (event) => {
   if (exportMenu.open && !exportMenu.contains(event.target))

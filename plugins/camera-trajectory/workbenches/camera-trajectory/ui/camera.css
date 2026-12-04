@@ -477,8 +477,7 @@
 .camera-history-more summary:hover {
   background: var(--wb-hover);
 }
-.camera-export-group:not(:empty),
-.camera-actions {
+.camera-export-group:not(:empty) {
   border-bottom: 1px solid var(--camera-line);
   padding-bottom: 0.25rem;
   margin-bottom: 0.25rem;
