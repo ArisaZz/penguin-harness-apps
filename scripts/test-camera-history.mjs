@@ -211,8 +211,29 @@ try {
   await drawer.getByText("暂无任务。", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await page.getByText("实验记录", { exact: true }).click();
-  await page.getByText("0.6.0 · 留出集对比", { exact: true }).click();
-  await page.getByRole("rowheader", { name: "headvote" }).waitFor();
+  const experiments = page.locator(".camera-evolution");
+  await experiments
+    .getByRole("heading", { name: "轨迹反求优化历程" })
+    .waitFor();
+  const steps = experiments.locator(".evolution-timeline details");
+  assert.equal(await steps.count(), 9);
+  assert.ok(
+    await steps.first().getByText("91.7°", { exact: true }).isVisible(),
+  );
+  const forest = steps.filter({ hasText: "03-forest-crossing.mp4" });
+  await forest.locator("summary").click();
+  await forest.getByText("91.87°", { exact: true }).waitFor();
+  await forest.getByText("0.76°", { exact: true }).waitFor();
+  assert.ok(await steps.first().getByText("91.7°", { exact: true }).isHidden());
+  await steps.last().locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await steps.last().getByText("真值", { exact: true }).waitFor();
+  await steps.last().getByText("1.12 m", { exact: true }).waitFor();
+  assert.ok(
+    !/五轮 CPU|留出集对比|\b\d+\.\d+\.\d+\b/.test(
+      await experiments.textContent(),
+    ),
+  );
   await page.getByText("实验记录", { exact: true }).click();
   for (const [method, route, status, error] of [
     ["POST", "jobs", 410, "solver_removed"],

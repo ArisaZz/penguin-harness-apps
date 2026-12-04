@@ -572,10 +572,6 @@
   outline: 2px solid var(--camera-accent);
   outline-offset: 2px;
 }
-.camera-evolution details > summary {
-  padding: 0.55rem 0;
-  cursor: pointer;
-}
 @media (max-width: 850px) {
   .camera-workspace {
     --camera-media-height: clamp(13rem, 49vw, 23rem);
@@ -652,131 +648,203 @@
   outline: 2px solid var(--camera-accent);
   outline-offset: -3px;
 }
-.evolution-content {
-  padding: 0 var(--camera-gutter) 0.8rem;
+.camera-evolution {
+  padding: 0.4rem 0 0.65rem;
+  --evolution-result: var(--wb-tone-success-fg, #186c59);
 }
-.evolution-plot {
-  display: block;
-  width: 100%;
-  height: 310px;
-  background: var(--camera-stage);
+.camera-evolution h3 {
+  margin: 0;
+  font-size: 1.05rem;
 }
-.evolution-table {
-  overflow-x: auto;
-}
-.evolution-table table {
-  width: 100%;
-  border-collapse: collapse;
+.evolution-intro,
+.evolution-timeline summary small {
+  color: var(--camera-muted);
   font-size: 0.83rem;
-  text-align: start;
-  font-variant-numeric: tabular-nums;
 }
-.evolution-table :is(th, td) {
-  border-bottom: 1px solid var(--wb-border);
-  padding: 0.5rem;
-  text-align: start;
+.evolution-intro {
+  margin: 0.25rem 0 0.8rem;
 }
-.evolution-table :is(th, td):not(:nth-child(2)) {
-  white-space: nowrap;
+.evolution-timeline {
+  list-style: none;
+  padding: 0;
+  margin: 0;
 }
-.evolution-table .evolution-rejected {
-  color: var(--wb-muted, #657880);
+.evolution-timeline > li {
+  position: relative;
+  padding-bottom: 0.25rem;
 }
-.evolution-table .evolution-frozen {
-  font-weight: 650;
-  background: color-mix(in srgb, var(--camera-accent) 18%, transparent);
+.evolution-timeline > li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 0.86rem;
+  top: 1.2rem;
+  bottom: -1.2rem;
+  border-inline-start: 1px solid var(--camera-line);
 }
-.evolution-scroll {
-  overflow-x: auto;
-  border: 1px solid var(--wb-border);
-  border-radius: var(--wb-radius);
-  background: var(--wb-canvas);
-}
-.evolution-chart {
-  display: block;
-  min-width: 100%;
-  max-width: none;
-  height: auto;
-  color: var(--wb-muted);
-  font: 12px var(--wb-font);
-}
-.evolution-chart text {
-  fill: currentColor;
-}
-.evolution-chart-title {
-  font-weight: 650;
-}
-.evolution-band {
-  fill: var(--wb-hover);
-  opacity: 0.65;
-}
-.evolution-band:nth-of-type(odd) {
-  opacity: 0.25;
-}
-.evolution-grid,
-.evolution-divider {
-  stroke: var(--wb-border);
-}
-.evolution-divider {
-  stroke-dasharray: 3 4;
-}
-.evolution-curve {
-  fill: none;
-  stroke: var(--wb-accent);
-  stroke-width: 2;
-}
-.evolution-marker {
-  fill: var(--wb-accent);
-  stroke: var(--wb-canvas);
-  stroke-width: 2;
-}
-.evolution-point {
+.evolution-timeline summary {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.8rem minmax(0, 1fr) minmax(0, 0.85fr) auto;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.48rem 0.5rem 0.48rem 0;
+  list-style: none;
   cursor: pointer;
+  border-radius: 0.4rem;
 }
-.evolution-point:focus {
-  outline: none;
+.evolution-timeline summary::-webkit-details-marker {
+  display: none;
 }
-.evolution-point:focus .evolution-marker,
-.evolution-point:hover .evolution-marker {
-  stroke: var(--wb-fg);
+.evolution-timeline summary:hover {
+  background: var(--wb-hover);
 }
-.evolution-point.rejected .evolution-marker {
-  fill: var(--wb-canvas);
-  stroke: var(--wb-muted);
+.evolution-timeline summary strong,
+.evolution-timeline summary small {
+  display: block;
+  overflow-wrap: anywhere;
 }
-.evolution-point.holdout .evolution-marker {
-  fill: var(--wb-tone-info-fg);
+.evolution-timeline summary strong {
+  font-size: 0.92rem;
 }
-.evolution-hit {
-  fill: transparent;
+.evolution-timeline summary small {
+  margin-top: 0.1rem;
+  font-size: 0.76rem;
 }
-.evolution-method {
-  font-size: 11px;
-}
-.evolution-key {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem 0.9rem;
-  font-size: 0.82rem;
-  color: var(--wb-muted);
-}
-.evolution-key-kept {
-  color: var(--wb-accent);
-}
-.evolution-key-holdout {
-  color: var(--wb-tone-info-fg);
-}
-.evolution-detail {
-  min-height: 3.5rem;
-  white-space: pre-line;
-  color: var(--wb-fg);
-  font-size: 0.8rem;
+.evolution-preview {
+  text-align: end;
+  font-size: 0.86rem;
   font-variant-numeric: tabular-nums;
-  padding: 0.6rem 0.8rem;
-  background: var(--wb-canvas);
-  border-radius: var(--wb-radius);
 }
-
+.evolution-preview small {
+  font-weight: 400;
+}
+.evolution-timeline summary::after {
+  content: "";
+  width: 0.4rem;
+  height: 0.4rem;
+  border: solid var(--camera-muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  margin-inline-end: 0.4rem;
+}
+.evolution-timeline details[open] > summary::after {
+  transform: rotate(225deg);
+}
+.evolution-number {
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 1px solid var(--camera-line);
+  border-radius: 50%;
+  background: var(--wb-canvas, white);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.82rem;
+}
+.evolution-timeline details[open] .evolution-number {
+  color: var(--wb-accent-fg, white);
+  background: var(--camera-accent);
+  border-color: var(--camera-accent);
+}
+.evolution-evidence {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 0.8rem 1.3rem;
+  margin: 0.25rem 0 0.65rem 2.5rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--camera-line);
+  border-radius: 0.6rem;
+}
+.evolution-evidence dl,
+.evolution-comparison {
+  margin: 0;
+}
+.evolution-evidence dt,
+.evolution-comparison figcaption {
+  font-size: 0.79rem;
+  font-weight: 650;
+}
+.evolution-evidence dd {
+  margin: 0.15rem 0 0.6rem;
+  font-size: 0.86rem;
+  line-height: 1.55;
+}
+.evolution-evidence dd:last-child {
+  margin-bottom: 0;
+}
+.evolution-measures {
+  display: grid;
+  align-content: start;
+  gap: 0.8rem;
+}
+.evolution-comparison figcaption {
+  margin-bottom: 0.35rem;
+  line-height: 1.4;
+}
+.evolution-comparison {
+  display: grid;
+  grid-template-columns: max-content minmax(1rem, 1fr) 5rem;
+  column-gap: 0.5rem;
+}
+.evolution-comparison figcaption {
+  grid-column: 1/-1;
+}
+.evolution-reading {
+  display: grid;
+  grid-column: 1/-1;
+  grid-template-columns: subgrid;
+  gap: 0.5rem;
+  align-items: center;
+  font-size: 0.77rem;
+  line-height: 1.6;
+  color: var(--camera-muted);
+}
+.evolution-track {
+  height: 0.4rem;
+  background: var(--wb-hover, #eef0ef);
+  border-radius: 0.25rem;
+}
+.evolution-track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--camera-muted);
+}
+.evolution-reading:last-child .evolution-track i {
+  background: var(--evolution-result);
+}
+.evolution-reading strong {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-fg);
+}
+@media (max-width: 740px) {
+  .evolution-evidence {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  .evolution-timeline summary {
+    grid-template-columns: 1.8rem minmax(0, 1fr) auto;
+    row-gap: 0.12rem;
+  }
+  .evolution-timeline summary::after {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .evolution-preview {
+    grid-column: 2;
+    text-align: start;
+  }
+  .evolution-preview small {
+    display: inline;
+    margin-inline-end: 0.35rem;
+  }
+  .evolution-evidence {
+    padding: 0.7rem;
+    margin-inline-start: 2rem;
+  }
+}
 .camera-coordinate-help {
   margin-block: 0.35rem 0.7rem;
 }
@@ -820,23 +888,4 @@
 
 .camera-world-path-key[hidden] {
   display: none;
-}
-
-.evolution-milestone {
-  color: var(--wb-muted);
-}
-.evolution-milestone line {
-  stroke: currentColor;
-  stroke-dasharray: 5 4;
-}
-.evolution-gain {
-  font-weight: 650;
-  color: var(--wb-fg);
-}
-.evolution-retreat {
-  color: var(--wb-muted);
-  font-size: 9px;
-}
-.evolution-split {
-  font-size: 10px;
 }

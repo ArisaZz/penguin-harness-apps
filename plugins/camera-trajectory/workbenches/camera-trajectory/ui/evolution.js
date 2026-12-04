@@ -1,556 +1,368 @@
 import { node, t } from "./desk-kit.js";
 
-const fixed = (value, digits = 2) => value.toFixed(digits);
-const methods = {
-  地面单应: "Floor homography",
-  轮廓尺度: "Silhouette scale",
-  时序平滑: "Temporal fit",
-  消失方向: "Vanishing axes",
-  稀疏姿态: "Sparse pose",
-  骨盆航向: "Pelvis heading",
-  航向投票: "Heading voting",
-  随机视角: "Randomized views",
-  足部接触: "Foot contact",
-  背景残差: "Background residual",
-  独立平移: "Independent translation",
-  多帧遮挡确认: "Occlusion confirmation",
-  五帧航向: "Five-frame heading",
-  重拟合平移头: "Translation refit",
-  遮挡双端桥接: "Occlusion bridge",
-  消失点初版: "Vanishing-line probe",
-  跨段尺度: "Scale fit",
-  首帧朝向: "Initial facing",
-  焦距门控: "Lens consensus",
-  建筑线与身高: "Structure and height",
-  早期正式入口: "Early calibrated",
-  "v4 正式入口": "v4 calibrated",
-  "v4 视频入口": "v4 video",
-  "v5 正式入口": "v5 calibrated",
-  "v5 视频入口": "v5 video",
-};
-const method = (row) => t(methods[row.method] ?? row.method, row.method);
-const svg = (tag, props, ...children) => {
-  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [key, value] of Object.entries(props)) el.setAttribute(key, value);
-  el.append(...children);
-  return el;
-};
-const statusOf = (row) =>
-  row.phase === "frozen"
-    ? "holdout"
-    : row.decision === "淘汰"
-      ? "rejected"
-      : "kept";
+const beforeAfter = [t("Before", "修改前"), t("After", "修改后")];
+const truthEstimate = [t("Ground truth", "真值"), t("Estimate", "估计值")];
 
-const symbols = ["A", "W", "R", "E"];
-
-function describe(row) {
-  const detail = [
-    row.method ? method(row) : row.label,
-    t("Capability score ", "综合能力分 ") + fixed(row.total) + "/100",
-    symbols.map((key) => key + " " + fixed(row.capability[key], 3)).join(" · "),
-    row.retreat_reason &&
-      t("Trial finding · ", "退步／淘汰原因 · ") + row.retreat_reason,
-  ];
-  if (row.kind === "round")
-    detail.push(
-      row.hypothesis,
-      row.change,
-      "ATE " +
-        fixed(row.ATE) +
-        " cm · RotErr " +
-        fixed(row.RotErr) +
-        "° · RPE " +
-        fixed(row.RPE),
-      fixed(row.latency) + " ms · Score " + fixed(row.candidate_score, 3),
-      row.split + " · " + row.commit,
-    );
-  if (row.kind === "world")
-    detail.push(
-      "W 0 → " +
-        fixed(row.measured.W, 1) +
-        " · +" +
-        fixed(row.improvement_total, 1),
-      t(
-        "Synthetic verification, confidence grading and film comparison",
-        "合成验证、可信度分级与真片对照",
-      ),
-      row.commit,
-    );
-  if (row.kind === "robustness")
-    detail.push(
-      t("Gray subject recall", "灰白检出") +
-        " " +
-        (row.gray.total - row.gray.missed) +
-        "/" +
-        row.gray.total,
-      t("False positives under full occlusion", "完全遮挡误报") +
-        " " +
-        row.occlusion.false_visible +
-        "/" +
-        row.occlusion.total,
-      t("Low-texture passes", "低纹理可解") +
-        " " +
-        row.low_texture_passed +
-        "/" +
-        row.low_texture.clips.length,
-    );
-  return detail.filter(Boolean).join("\n");
-}
-
-function gainLabel(row) {
-  const gains = row.improvement;
-  if (gains.W)
-    return (
-      "W 0→" +
-      fixed(row.capability.W, 1) +
-      " · +" +
-      fixed(row.improvement_total, 0)
-    );
-  if (gains.R) return "R +" + fixed(gains.R, 3);
-  if (gains.A) return "A +" + fixed(gains.A, 2) + (gains.E ? " · E +1" : "");
-  return Object.hasOwn(gains, "E") ? "E +" + fixed(gains.E, 2) : "";
-}
-
-function scoreChart(timeline, detail) {
-  const width = Math.max(990, timeline.length * 32 + 82);
-  const height = 341;
-  const left = 43,
-    right = width - 42,
-    top = 56,
-    bottom = 234;
-  const x = (i) => left + ((right - left) * (i + 0.5)) / timeline.length;
-  const y = (score) => bottom - (score / 100) * (bottom - top);
-  const chart = svg("svg", {
-    viewBox: [0, 0, width, height].join(" "),
-    width,
-    height,
-    class: "evolution-chart",
-    role: "group",
-    "aria-label": t("Cumulative capability score by round", "各轮综合能力分"),
-  });
-  chart.append(
-    svg(
-      "text",
-      { x: left, y: 20, class: "evolution-chart-title" },
-      t(
-        "Capability · 45A + 20W + 20R + 15E",
-        "综合能力分 · 45A + 20W + 20R + 15E",
-      ),
+// Entries follow the project changes in chronological order. Each pair comes
+// from a single review window or evaluation set and shares its own unit.
+const stages = [
+  // camera-test-large-motion/修复验证-0.7.5 and 修复验证-0.7.6, paired clip plots.
+  {
+    title: t("Track the hips across the image", "横穿时跟住髋部"),
+    footage: "01-skate-crossing.mp4 · 04-street-parkour.mp4",
+    problem: t(
+      "The skater crossed from right to left while the projected pelvis stayed near the middle. In the parkour shot, the trajectory turned sharply around one second.",
+      "滑手从右向左经过，估计的骨盆却留在画面中间。跑酷片里，轨迹又在第 1 秒附近突然转向。",
     ),
-  );
-  for (let mark = 0; mark <= 100; mark += 20) {
-    chart.append(
-      svg("line", {
-        x1: left,
-        x2: right,
-        y1: y(mark),
-        y2: y(mark),
-        class: "evolution-grid",
-      }),
-      svg(
-        "text",
-        { x: left - 7, y: y(mark) + 4, "text-anchor": "end" },
-        String(mark),
-      ),
-    );
-  }
-  const points = timeline.flatMap((row, i) =>
-    row.kind === "product" ? [] : [{ row, i }],
-  );
-  for (const [i, item] of timeline.entries()) {
-    if (item.kind !== "product") continue;
-    const cx = x(i);
-    const label = t("Product milestone", "产品里程碑") + " · " + item.label;
-    chart.append(
-      svg(
-        "g",
-        { class: "evolution-milestone" },
-        svg("title", {}, label + " · " + item.commit),
-        svg("line", { x1: cx, x2: cx, y1: 39, y2: bottom + 8 }),
-        svg(
-          "text",
-          {
-            x: cx + (cx > width - 155 ? -4 : 4),
-            y: 47,
-            "text-anchor": cx > width - 155 ? "end" : "start",
-          },
-          item.label,
+    change: t(
+      "Locate both hips in the full image. Check the same person in the original and mirrored views before accepting a heading change.",
+      "先在原图定位双髋，再用镜像画面核对同一人的朝向。连续观测支持转向时才修正轨迹。",
+    ),
+    measures: [
+      [
+        t(
+          "Skate crossing · estimated rotation from 1.92 to 2.36 s",
+          "滑板 1.92–2.36 秒的估计转角",
         ),
-      ),
-    );
-  }
-  chart.append(
-    svg("polyline", {
-      points: points
-        .map(({ row, i }) => [x(i), y(row.total)].join(","))
-        .join(" "),
-      class: "evolution-curve",
+        "91.7",
+        "7.5",
+        "°",
+      ],
+      [
+        t(
+          "Parkour · estimated rotation from 1.04 to 1.44 s",
+          "跑酷 1.04–1.44 秒的估计转角",
+        ),
+        "116.0",
+        "6.3",
+        "°",
+      ],
+    ],
+  },
+  // camera-test-large-motion/修复验证-0.7.7/05-ice-turn_修复前后.png.
+  {
+    title: t("Remove the jump during the ice turn", "校正滑冰转身时的瞬间跳转"),
+    footage: "05-ice-turn.mp4",
+    problem: t(
+      "The estimate jumped between two adjacent frames as the skater turned. Over the whole shot the camera also appeared to make a full turn relative to the pelvis.",
+      "滑冰者转身时，轨迹在相邻两帧间突然一跳。整段回放里，机位相对骨盆还绕了一圈。",
+    ),
+    change: t(
+      "Use consistent hip and shoulder observations to constrain pelvis tilt. This reduced the local jump. The full-shot pelvis-relative azimuth still covered about one turn, which prompted us to test a fixed scene reference.",
+      "用连续一致的肩髋观测约束骨盆倾斜，压低了局部跳转。整段的骨盆相对方位仍变化约一圈，这也促使我们后来用固定地面单独核对镜头运动。",
+    ),
+    measures: [
+      [
+        t(
+          "Estimated rotation over the frame ending at 0.52 s",
+          "0.52 秒处的相邻帧估计转角",
+        ),
+        "27.2",
+        "2.0",
+        "°",
+      ],
+    ],
+  },
+  // camera-test-occlusion/修复验证-0.7.8 and 修复验证-0.7.9, paired clip plots.
+  {
+    title: t(
+      "Reconnect the track through occlusion and re-entry",
+      "遮挡和出画后接回人物",
+    ),
+    footage: "02-pillar-crossing.mp4 · 01-stair-railing.mp4",
+    problem: t(
+      "The pelvis projection stuck to the pillar after the person passed it. On the stairs it jumped to the railing when the person left the frame.",
+      "人物经过立柱后，骨盆投影还停在柱子上。楼梯片里，人物从画面右侧离开再折返，投影一度跳到了栏杆上。",
+    ),
+    change: t(
+      "Bridge missing observations using the visible poses on either side. Mark the hidden interval as predicted, then reacquire the person on re-entry.",
+      "把完全遮挡和出画的帧标记为预测，用消失前和重现后的可见姿态连接轨迹。楼梯片里，人物从右侧折返后，腰部投影重新跟上了人。",
+    ),
+    measures: [
+      [
+        t(
+          "Pillar · cumulative estimated rotation from full occlusion to reappearance",
+          "立柱片从完全遮挡到首次重现的累计估计转角",
+        ),
+        "30.0",
+        "7.7",
+        "°",
+      ],
+    ],
+  },
+  // camera-runs/码头转头修复-0.7.10/04_lalaland_pier_修复前后.png.
+  {
+    title: t("Separate a head turn from a pelvis turn", "区分转头与骨盆转动"),
+    footage: "04_lalaland_pier.mp4",
+    problem: t(
+      "At the start of the pier shot the subject turned his head while his torso stayed nearly still. The estimated camera traced a wide arc.",
+      "码头片开头，人物只是转头，躯干基本不动，估计的相机却画出了一段大弧线。",
+    ),
+    change: t(
+      "Check the shoulders and hips from the first frame before using the head direction to change the pelvis heading.",
+      "从首帧起就用肩髋复核身体朝向，减少单独一次头部转动对骨盆方位的影响。",
+    ),
+    measures: [
+      [
+        t(
+          "Estimated rotation at 0.56 s relative to frame one",
+          "0.56 秒相对首帧的估计转角",
+        ),
+        "113.8",
+        "4.7",
+        "°",
+      ],
+      [
+        t(
+          "Estimated displacement over the same interval",
+          "同一时段的估计位移",
+        ),
+        "5.32",
+        "0.30",
+        " m",
+      ],
+    ],
+  },
+  // camera-runs/heading-model-20261202/验证报告.md, final independent confirmation.
+  {
+    title: t("Retrain the pelvis heading model", "重训骨盆方位模型"),
+    footage: t(
+      "14 independent Blender clips · 2,050 frames",
+      "14 段独立 Blender 合成片 · 2,050 帧",
+    ),
+    problem: t(
+      "Head direction alone was unreliable when the head turned independently. Hips and feet alone could also give the wrong facing when the legs left the frame.",
+      "头可以独立转动，而只看髋和脚，在下半身出画时又容易认反正面和背面。",
+    ),
+    change: t(
+      "Add independently animated heads to the training set and combine head, hip and foot features. Keep the earlier recovery method during prolonged occlusion. Freeze the candidate before checking the final 14 clips.",
+      "训练时增加头部独立转动的场景，融合头、髋和脚的特征，持续遮挡时沿用原有恢复方法。定下模型后，再用 14 段独立片与真值逐片对照。",
+    ),
+    measures: [
+      [
+        t("Mean rotation error across clips", "按片平均的旋转误差"),
+        "10.21",
+        "5.22",
+        "°",
+      ],
+      [
+        t(
+          "Pelvis-frame position RMSE across clips",
+          "按片平均的骨盆系位置 RMSE",
+        ),
+        "69.02",
+        "32.17",
+        " cm",
+      ],
+    ],
+  },
+  // The remaining measurements come from docs/standing-ground.zh.md, in experiment order.
+  {
+    title: t("Use the floor to help locate the pelvis", "用地面辅助骨盆定位"),
+    footage: t(
+      "Calibrated synthetic dolly · 125 frames",
+      "已标定的合成推轨片 · 125 帧",
+    ),
+    problem: t(
+      "When both the subject and the camera moved, body observations alone gave an unstable estimate of camera-to-person distance.",
+      "人和镜头同时运动时，只靠人体观测很难稳定估计两者之间的距离。",
+    ),
+    change: t(
+      "Use background motion to align observations. Where the floor has metric scale, use foot contact to locate the body and recheck the torso. On the same dolly shot, background-only alignment scored 158.62 cm.",
+      "先用背景转动对齐各帧。地面具备米制尺度时，再用脚底落点定位人体并复核躯干。同一推轨片仅用背景辅助时，对齐位置误差为 158.62 cm。",
+    ),
+    measures: [
+      [
+        t(
+          "Aligned trajectory error · pelvis baseline vs. full floor assistance",
+          "骨盆基线与完整地面辅助的对齐位置误差（ATE）",
+        ),
+        "160.53",
+        "40.77",
+        " cm",
+      ],
+    ],
+  },
+  {
+    title: t(
+      "Stabilize heading when the subject is distant",
+      "远景中分别判断位置和朝向",
+    ),
+    footage: "03-forest-crossing.mp4",
+    problem: t(
+      "The pelvis projection missed the distant walker. Correcting its position still left a large turn in the final second.",
+      "森林横穿片里，远处行人的腰部先是没跟准。校正位置后，最后一秒又出现了大幅转向。",
+    ),
+    change: t(
+      "Find the torso after aligning the background, then check heading independently across frames. When heading evidence runs out, carry the supported estimate forward with the measured camera rotation. Over that final second the background also turned 0.76°.",
+      "先对齐背景、找回躯干，再独立检查多帧肩髋朝向。片尾看得见位置但看不清朝向时，用最近可靠朝向和背景转动推算。同期背景转角也是 0.76°。",
+    ),
+    measures: [
+      [
+        t(
+          "Net pelvis-relative rotation from 4.56 to 5.56 s",
+          "4.56–5.56 秒相对骨盆的净转角",
+        ),
+        "91.87",
+        "0.76",
+        "°",
+      ],
+    ],
+  },
+  {
+    title: t(
+      "Correct the pelvis projection in a side-follow shot",
+      "校正侧向跟拍的片尾漂移",
+    ),
+    footage: "03-plaza-side-follow.mp4",
+    problem: t(
+      "Near the end of the plaza shot, the estimated pelvis followed a foot and the trajectory swung outward.",
+      "广场片尾，骨盆投影落到了脚部，抬脚时轨迹跟着大幅摆动。",
+    ),
+    change: t(
+      "Project the estimated pelvis back into the frame and check it against both hips in the original and mirrored image. Correct a sustained offset. The median pixel discrepancy over 24 sampled frames fell from 84.4 to 3.2 px.",
+      "把估计的骨盆投回原片，与原图和镜像中的双髋比较，持续偏离时才修正。24 帧抽查中，投影偏差中位数从 84.4 像素降到 3.2 像素。",
+    ),
+    measures: [
+      [
+        t(
+          "Peak estimated rotation relative to 5.92 s, through 6.96 s",
+          "5.92–6.96 秒相对该时段首帧的峰值转角",
+        ),
+        "50.1",
+        "6.8",
+        "°",
+      ],
+    ],
+  },
+  {
+    title: t(
+      "Solve in the fixed scene and review relative to the pelvis",
+      "固定地面求解，按骨盆回放",
+    ),
+    footage: t(
+      "Static crossing and moving dolly · 125 frames each",
+      "定机位横穿与移动推轨 · 各 125 帧合成片",
+    ),
+    problem: t(
+      "A stationary camera can change position relative to a moving or turning person. We needed an independent check of how the camera moved across the scene.",
+      "人在走动或转身时，机位相对骨盆也会变化。要判断摄影机本身有没有移动，需要一个固定在场地里的参照。",
+    ),
+    change: t(
+      "Solve the camera in a fixed ground frame. With metric floor support, convert both poses into the pelvis frame for playback. Otherwise use the body observations for the relative pose. On the static crossing the true and estimated end-to-end displacements were both 0 m.",
+      "先在固定地面中求相机位姿。有米制地面时换算出相机相对骨盆的位姿，地面证据不足时用人体观测完成相对回放。定机位横穿片的首尾位移真值和估计均为 0 m。",
+    ),
+    labels: truthEstimate,
+    measures: [
+      [
+        t(
+          "Dolly · end-to-end ground-frame displacement",
+          "推轨片的地面系首尾位移",
+        ),
+        "1.10",
+        "1.12",
+        " m",
+      ],
+    ],
+  },
+];
+
+function comparison([title, first, second, unit], labels) {
+  const largest = Math.max(Number(first), Number(second));
+  return node(
+    "figure",
+    { className: "evolution-comparison" },
+    node("figcaption", {}, title),
+    [first, second].map((value, i) => {
+      const bar = node("i", { ariaHidden: "true" });
+      bar.style.width = (largest ? (Number(value) / largest) * 100 : 0) + "%";
+      return node(
+        "div",
+        { className: "evolution-reading" },
+        node("span", {}, labels[i]),
+        node("span", { className: "evolution-track", ariaHidden: "true" }, bar),
+        node("strong", {}, value + unit),
+      );
     }),
   );
-  const labels = [];
-  for (const [round, { row, i }] of points.entries()) {
-    const cx = x(i),
-      cy = y(row.total);
-    const status = row.retreat_reason ? "rejected" : statusOf(row);
-    const parts = describe(row);
-    const label = gainLabel(row);
-    const group = svg(
-      "g",
-      {
-        class: "evolution-point " + status,
-        tabindex: 0,
-        role: "img",
-        "aria-label": parts,
-        "data-score": row.total,
-      },
-      svg("title", {}, parts),
-      svg("circle", { cx, cy, r: 13, class: "evolution-hit" }),
-      svg("circle", { cx, cy, r: label ? 5.5 : 4, class: "evolution-marker" }),
-    );
-    if (label) {
-      const caption = (row.method ? method(row) : row.label) + " · " + label;
-      const length = Array.from(caption).reduce(
-        (sum, ch) => sum + (ch.codePointAt(0) > 255 ? 12 : 7),
-        0,
-      );
-      const tx = Math.min(cx + 8, width - length - 10);
-      const overlap = (lineY) =>
-        labels.some(
-          (box) =>
-            Math.abs(box.y - lineY) < 16 &&
-            tx < box.x + box.length + 4 &&
-            tx + length + 4 > box.x,
-        );
-      let labelY = Math.max(72, cy - 18);
-      while (overlap(labelY)) {
-        labelY = labelY - 17 < 72 ? cy + 22 : labelY - 17;
-        if (labelY > cy) {
-          while (overlap(labelY)) labelY += 17;
-          break;
-        }
-      }
-      labels.push({ x: tx, y: labelY, length });
-      group.append(
-        svg("line", {
-          x1: cx,
-          x2: Math.max(tx, Math.min(cx, tx + length)),
-          y1: cy,
-          y2: labelY - 4,
-          class: "evolution-divider",
-        }),
-        svg("text", { x: tx, y: labelY, class: "evolution-gain" }, caption),
-      );
-    }
-    if (row.retreat_reason)
-      group.append(
-        svg(
-          "text",
-          {
-            x: cx,
-            y: cy + 18,
-            "text-anchor": "middle",
-            class: "evolution-retreat",
-          },
-          t("▼", "▼"),
-        ),
-      );
-    if (round % 4 === 0 || round === points.length - 1)
-      chart.append(
-        svg(
-          "text",
-          { x: cx, y: bottom + 21, "text-anchor": "middle" },
-          String(round + 1),
-        ),
-      );
-    if (row.split && points[round - 1]?.row.split !== row.split)
-      chart.append(
-        svg(
-          "text",
-          {
-            x: cx - 6,
-            y: bottom + 38,
-            class: "evolution-split",
-            transform: `rotate(30 ${cx - 6} ${bottom + 38})`,
-          },
-          row.split,
-        ),
-      );
-    for (const event of ["pointerenter", "focus", "click"])
-      group.addEventListener(event, () => {
-        detail.textContent = parts;
-      });
-    chart.append(group);
-  }
-  return node("div", { className: "evolution-scroll" }, chart);
-}
-
-function roundTable(rows) {
-  const headings = [
-    t("Method", "方法"),
-    "ATE (cm)",
-    "RotErr (°)",
-    "RPE",
-    "ms",
-    t("Raw Score", "原始 Score"),
-    t("Capability", "综合分"),
-    t("Decision", "取舍"),
-  ].map((label) => node("th", { scope: "col" }, label));
-  return node(
-    "div",
-    { className: "evolution-table" },
-    node(
-      "table",
-      {},
-      node("thead", {}, node("tr", {}, headings)),
-      node(
-        "tbody",
-        {},
-        rows.map((row) =>
-          node(
-            "tr",
-            { className: "evolution-" + statusOf(row) },
-            node("th", { scope: "row", title: describe(row) }, method(row)),
-            ...[row.ATE, row.RotErr, row.RPE, row.latency].map((n) =>
-              node("td", {}, fixed(n)),
-            ),
-            node(
-              "td",
-              {},
-              (row.parent_score == null
-                ? ""
-                : fixed(row.parent_score, 3) + " → ") +
-                fixed(row.candidate_score, 3),
-            ),
-            node("td", {}, fixed(row.total)),
-            node(
-              "td",
-              {},
-              row.decision + (row.reason ? " · " + row.reason : ""),
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-function pelvisTrials() {
-  const table = node("table", {});
-  const details = node(
-    "details",
-    {},
-    node("summary", {}, t("0.3.0 · five CPU trials", "0.3.0 · 五轮 CPU 实验")),
-    node("div", { className: "evolution-table" }, table),
-  );
-  void fetch("./pelvis-trials.json")
-    .then(async (response) => {
-      if (!response.ok) throw new Error("missing_results");
-      const data = await response.json();
-      const labels = [
-        t("Round", "轮次"),
-        t("Candidate", "候选"),
-        t("Selected", "保留"),
-        "ATE (cm)",
-        "RotErr (°)",
-        t("Adjacent RPE (cm)", "相邻帧 RPE (cm)"),
-        "ms",
-      ];
-      table.append(
-        node(
-          "thead",
-          {},
-          node(
-            "tr",
-            {},
-            labels.map((label) => node("th", { scope: "col" }, label)),
-          ),
-        ),
-      );
-      const body = node("tbody", {});
-      for (const r of data.rounds) {
-        const m = r.fixed_core[r.candidate];
-        body.append(
-          node(
-            "tr",
-            {},
-            node("th", { scope: "row" }, String(r.round)),
-            node("td", {}, r.candidate),
-            node("td", {}, r.selected),
-            ...[
-              m.ate_cm,
-              m.rotation_deg,
-              m.rpe_translation_cm,
-              m.input_to_output_ms,
-            ].map((n) => node("td", {}, fixed(n))),
-          ),
-        );
-      }
-      table.append(body);
-      details.append(
-        hintText(
-          t(
-            "Candidate metrics use the same four clips in every round. Selection uses each round’s expanded development set.",
-            "表中候选指标始终来自同样四段。每轮的取舍依据该轮扩充后的整个开发集。",
-          ),
-        ),
-      );
-    })
-    .catch(() =>
-      details.append(
-        hintText(
-          t("Could not load pelvis trials.", "无法读取骨盆系实验记录。"),
-        ),
-      ),
-    );
-  return details;
-}
-
-function poseComparison(version, file, elevation) {
-  const table = node("table", {});
-  const note = hintText("");
-  const panel = node(
-    "details",
-    {},
-    node(
-      "summary",
-      {},
-      t(version + " · held-out comparison", version + " · 留出集对比"),
-    ),
-    node("div", { className: "evolution-table" }, table),
-    note,
-  );
-  void fetch(file)
-    .then(async (response) => {
-      if (!response.ok) throw new Error("missing_results");
-      const { holdout } = await response.json();
-      const labels = [
-        t("Solver", "求解器"),
-        t("Pelvis RMSE (cm)", "原坐标 RMSE (cm)"),
-        "RotErr (°)",
-        elevation
-          ? t("Elevation error (°)", "仰角误差 (°)")
-          : t("Azimuth error > 90°", "方位偏差 > 90°"),
-        t("Docker ms/frame", "含容器启动 ms/帧"),
-      ];
-      const body = node("tbody", {});
-      for (const [name, row] of Object.entries(holdout.clip_means)) {
-        body.append(
-          node(
-            "tr",
-            {},
-            node("th", { scope: "row" }, name),
-            ...[
-              fixed(row.raw_rmse_cm),
-              fixed(row.rotation_deg),
-              elevation
-                ? fixed(row.elevation_mae_deg)
-                : fixed(row.azimuth_gt90_pct) + "%",
-              fixed(row.wall_ms_per_frame),
-            ].map((value) => node("td", {}, value)),
-          ),
-        );
-      }
-      table.append(
-        node(
-          "thead",
-          {},
-          node(
-            "tr",
-            {},
-            labels.map((label) => node("th", { scope: "col" }, label)),
-          ),
-        ),
-        body,
-      );
-      note.textContent = t(
-        `${holdout.clips} new synthetic clips, ${holdout.frames} frames, one offline CPU core.`,
-        `${holdout.clips} 段新合成片，共 ${holdout.frames} 帧，单核断网运行。`,
-      );
-    })
-    .catch(() => {
-      note.textContent = t(
-        "Could not load the comparison.",
-        "无法读取留出集对比。",
-      );
-    });
-  return panel;
 }
 
 export function evolutionPanel() {
-  const body = node(
-    "div",
-    { className: "evolution-content" },
-    hintText(t("Loading optimization history…", "正在读取优化记录…")),
-  );
-  const panel = node(
+  return node(
     "section",
     { className: "camera-evolution" },
-    poseComparison("0.6.0", "./pelvis-reacquire.json", false),
-    poseComparison("0.5.1", "./pelvis-recovery.json", true),
-    poseComparison("0.5.0", "./pelvis-inclination.json", true),
-    poseComparison("0.4.0", "./pelvis-heading.json", false),
-    pelvisTrials(),
-    body,
-  );
-  void fetch("./evolution.json")
-    .then(async (response) => {
-      if (!response.ok) throw new Error("evolution_missing");
-      const { timeline, weights } = await response.json();
-      const rows = timeline.filter((row) => row.kind === "round");
-      const detail = node(
-        "p",
-        { className: "evolution-detail", role: "status" },
-        t(
-          "Focus or hover for the evidence for each round.",
-          "悬停或聚焦查看各项能力、原始跑分和退步原因。",
-        ),
-      );
-      const labels = [
-        t("Accuracy", "精度"),
-        t("World", "世界系"),
-        t("Robustness", "鲁棒性"),
-        t("Efficiency", "效率"),
-      ];
-      body.replaceChildren(
-        node(
-          "p",
-          { className: "evolution-key" },
-          ...symbols.map((key, i) =>
-            node("span", {}, key + " " + labels[i] + " " + weights[key] + "%"),
-          ),
-          node("span", {}, t("▼ Rejected or regression", "▼ 淘汰／退步")),
-          node(
-            "span",
-            {},
-            t("┊ Product milestone (unscored)", "┊ 产品里程碑（不计分）"),
-          ),
-        ),
-        scoreChart(timeline, detail),
-        hintText(
-          t(
-            "Retained, evidenced gains form the curve. Accuracy is normalized within its fold. Rejected results remain in the details. Cross-fold raw scores are not compared.",
-            "主线累计保留且有实测证据的能力。精度在折内归一化，跨折原始分数不可直接比较。淘汰轮保留实测值与原因。",
-          ),
-        ),
-        detail,
-        node(
-          "details",
+    node("h3", {}, t("Camera tracking evolution", "轨迹反求优化历程")),
+    node(
+      "p",
+      { className: "evolution-intro" },
+      t(
+        "Real-shot comparisons show changes in the estimated trajectory. Synthetic comparisons use Blender ground truth.",
+        "实拍片对照的是同一段画面在修改前后的轨迹输出。合成片可与 Blender 的三维真值对照。",
+      ),
+    ),
+    node(
+      "ol",
+      { className: "evolution-timeline" },
+      stages.map((stage, i) => {
+        const labels = stage.labels ?? beforeAfter;
+        const [metric, first, second, unit] = stage.measures[0];
+        return node(
+          "li",
           {},
-          node("summary", {}, t("Round measurements", "逐轮指标")),
-          roundTable(rows),
-        ),
-      );
-    })
-    .catch(() => {
-      body.textContent = t(
-        "Could not load optimization history.",
-        "无法读取优化记录。",
-      );
-    });
-  return panel;
-}
-
-function hintText(text) {
-  return node("p", { className: "hint" }, text);
+          node(
+            "details",
+            { name: "tracking-milestone", open: i === 0 },
+            node(
+              "summary",
+              {},
+              node(
+                "span",
+                { className: "evolution-number", ariaHidden: "true" },
+                String(i + 1),
+              ),
+              node(
+                "span",
+                {},
+                node("strong", {}, stage.title),
+                node("small", {}, stage.footage),
+              ),
+              node(
+                "span",
+                { className: "evolution-preview" },
+                node("small", {}, metric),
+                stage.labels
+                  ? labels[0] +
+                      " " +
+                      first +
+                      unit +
+                      " / " +
+                      labels[1] +
+                      " " +
+                      second +
+                      unit
+                  : first + unit + " → " + second + unit,
+              ),
+            ),
+            node(
+              "div",
+              { className: "evolution-evidence" },
+              node(
+                "dl",
+                {},
+                node("dt", {}, t("What we observed", "发现的问题")),
+                node("dd", {}, stage.problem),
+                node("dt", {}, t("What changed", "怎样优化")),
+                node("dd", {}, stage.change),
+              ),
+              node(
+                "div",
+                { className: "evolution-measures" },
+                stage.measures.map((m) => comparison(m, labels)),
+              ),
+            ),
+          ),
+        );
+      }),
+    ),
+  );
 }
