@@ -34,7 +34,7 @@ const maxSequenceBytes = 1024 * 1024 * 1024;
 type Intrinsics = Record<
   "width" | "height" | "fx" | "fy" | "cx" | "cy" | "fps",
   number
->;
+> & { estimated?: boolean };
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const media = {
@@ -134,6 +134,16 @@ type Upload = {
   touched: number;
 };
 
+function validDimensions(width: number, height: number, video: boolean) {
+  return (
+    Number.isInteger(width) &&
+    Number.isInteger(height) &&
+    width >= 16 &&
+    height >= 16 &&
+    width * height <= (video ? 8192 * 4320 : 3840 * 2160)
+  );
+}
+
 function parseIntrinsics(
   request: WorkbenchRequest,
   video: boolean,
@@ -152,11 +162,7 @@ function parseIntrinsics(
   ) as Intrinsics;
   const { width, height, fx, fy, cx, cy, fps } = result;
   if (
-    !Number.isInteger(width) ||
-    !Number.isInteger(height) ||
-    width < 16 ||
-    height < 16 ||
-    width * height > (video ? 8192 * 4320 : 3840 * 2160) ||
+    !validDimensions(width, height, video) ||
     fx <= 0 ||
     fy <= 0 ||
     cx < 0 ||
@@ -174,16 +180,33 @@ function frameName(index: number) {
   return String(index).padStart(5, "0") + ".png";
 }
 
-function pngMatches(bytes: Uint8Array, { width, height }: Intrinsics) {
+function pngDimensions(bytes: Uint8Array) {
   const header = Buffer.from(bytes.subarray(0, 24));
-  return (
-    header.length === 24 &&
-    header.subarray(0, 8).equals(pngSignature) &&
-    header.readUInt32BE(8) === 13 &&
-    header.toString("ascii", 12, 16) === "IHDR" &&
-    header.readUInt32BE(16) === width &&
-    header.readUInt32BE(20) === height
-  );
+  if (
+    header.length !== 24 ||
+    !header.subarray(0, 8).equals(pngSignature) ||
+    header.readUInt32BE(8) !== 13 ||
+    header.toString("ascii", 12, 16) !== "IHDR"
+  )
+    return;
+  const width = header.readUInt32BE(16),
+    height = header.readUInt32BE(20);
+  if (validDimensions(width, height, false)) return { width, height };
+}
+
+function estimatePngIntrinsics(width: number, height: number): Intrinsics {
+  // Match the video decoder's 60° field of view on the long image edge.
+  const focal = Math.max(width, height) / (2 * Math.tan(Math.PI / 6));
+  return {
+    width,
+    height,
+    fx: focal,
+    fy: focal,
+    cx: width / 2,
+    cy: height / 2,
+    fps: 25,
+    estimated: true,
+  };
 }
 
 async function sendFile(
@@ -706,7 +729,6 @@ export default {
               video ? request.query.size : request.query.count,
             );
             const hasCalibration =
-              !video ||
               request.query.calibrated === "1" ||
               request.body != null ||
               Boolean(request.bytes?.length);
@@ -781,10 +803,6 @@ export default {
                   );
               } else {
                 await mkdir(path.join(dir, "images"), { recursive: true });
-                await atomicJson(path.join(dir, "intrinsics.json"), {
-                  ...intrinsics,
-                  estimated: false,
-                });
               }
             } catch (error) {
               uploads.delete(job.id);
@@ -845,12 +863,15 @@ export default {
                 upload.next += bytes.length;
                 return { status: 200, body: { uploaded: upload.next } };
               }
+              const dimensions = request.bytes && pngDimensions(request.bytes);
               if (
-                !intrinsics ||
                 !request.bytes ||
+                !dimensions ||
                 Number(match[2]) !== upload.next ||
                 upload.next >= job.frameCount! ||
-                !pngMatches(request.bytes, intrinsics)
+                (intrinsics &&
+                  (dimensions.width !== intrinsics.width ||
+                    dimensions.height !== intrinsics.height))
               )
                 return { status: 400, body: { error: "invalid_png" } };
               if (
@@ -861,6 +882,10 @@ export default {
               const png = path.join(dir, "images", frameName(upload.next));
               await writeFile(png + ".part", request.bytes);
               await rename(png + ".part", png);
+              upload.intrinsics ??= estimatePngIntrinsics(
+                dimensions.width,
+                dimensions.height,
+              );
               upload.bytes += request.bytes.byteLength;
               upload.next += 1;
               return { status: 200, body: { uploaded: upload.next } };
@@ -918,6 +943,12 @@ export default {
                   body: { error: "invalid_ground_calibration" },
                 };
               }
+            }
+            if (!video && intrinsics) {
+              await atomicJson(path.join(dir, "intrinsics.json"), {
+                estimated: false,
+                ...intrinsics,
+              });
             }
             owned.add(job.id);
             try {

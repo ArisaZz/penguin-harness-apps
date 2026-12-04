@@ -2,11 +2,11 @@
 
 [简体中文](README.zh.md)
 
-New jobs track the camera in a fixed ground frame from video or calibrated PNGs on a local CPU. The origin is the first supported camera projected onto the floor. Z points upward.
+New jobs track the camera in a fixed ground frame from video or PNG sequences on a local CPU. The origin is the first supported camera projected onto the floor. Z points upward.
 
-## Fixed-ground tracking (0.9.4)
+## Fixed-ground tracking (0.9.5)
 
-Use automatic registration for square tiles, pavement directions or floor parallax verified against scene verticals. Enter a known square tile size or mark a rectangle on the first frame and enter its two measured side lengths for metric scale. Without a measurement, distances use relative units. Unsupported frames carry null poses. The default JSON and Blender export use the same ground camera. Blender uses the longest contiguous supported span.
+Use automatic registration for square tiles, pavement directions or floor parallax verified against scene verticals. Ground distances in jobs submitted through the workbench use relative units. Unsupported frames carry null poses. The default JSON and Blender export use the same ground camera. Blender uses the longest contiguous supported span.
 
 **Track camera** generates both the fixed-ground JSON and the camera-in-pelvis JSON in one job. Download them under **Checks and export**. Playback opens in the pelvis frame when the subject result is ready. A failed pelvis stage can be retried separately, and saved 0.9.0 jobs can add the pelvis result on request. It includes the pelvis in ground coordinates where metric support is available. Elsewhere the relative result uses a camera-space subject estimate. Existing jobs keep their original conventions. Playback and retries for saved 0.9.2 jobs use the pelvis frame.
 
@@ -22,11 +22,11 @@ When a tracked person crosses the frame, version 0.7.5 uses full-image hip obser
 
 Since 0.7.4 the default solver reconstructs the hip line from hip pixels, torso scale and relative landmark depths in the original and mirrored views. Consistent nearby observations constrain the pelvis vertical to be perpendicular to that line while preserving the estimated tilt about it. Each frame records the constraint weight in `anatomical_tilt_weight`. At zero weight the earlier tilt estimate carries through. Z measures displacement along the pelvis vertical.
 
-Select an MP4, MOV or WebM under **New tracking job** and click **Track camera**. For better metric accuracy, supply intrinsics for the original upright display dimensions. With video alone the workbench assumes square pixels, a centered principal point and a 60° field of view along the longer edge. The output records this with `intrinsics.estimated`. FFmpeg and ffprobe must be on the server PATH. Video is resampled on its presentation timeline to 25 fps, with up to 640 pixels on the long edge. Limits are one shot, 120 seconds, 1 GiB uploaded and 1 GiB of extracted PNGs per job.
+Select an MP4, MOV or WebM under **New tracking job** and click **Track camera**. The workbench assumes square pixels, a centered principal point and a 60° field of view along the longer edge. The output records this with `intrinsics.estimated`. FFmpeg and ffprobe must be on the server PATH. Video is resampled on its presentation timeline to 25 fps, with up to 640 pixels on the long edge. Limits are one shot, 120 seconds, 1 GiB uploaded and 1 GiB of extracted PNGs per job.
 
 ## Track a PNG sequence
 
-Install `tools/requirements.txt` in a Python 3.11 environment and set `PENGUIN_CAMERA_PYTHON` to its interpreter before starting the server. In **New tracking job**, choose **PNG sequence** and select all frames from one shot and the calibration JSON. Use numerically ordered filenames. Failed or cancelled jobs can reuse their uploaded input.
+Install `tools/requirements.txt` in a Python 3.11 environment and set `PENGUIN_CAMERA_PYTHON` to its interpreter before starting the server. In **New tracking job**, choose **PNG sequence** and select at least two same-size frames from one shot. The workbench estimates intrinsics from the first frame using a 60° long-edge field of view and processes the sequence at 25 fps. Use numerically ordered filenames. Failed or cancelled jobs can reuse their uploaded input.
 
 A calibration file contains `width`, `height`, `fx`, `fy`, `cx`, `cy` in pixels, and optional `fps` (default 25). Run from the plugin directory:
 

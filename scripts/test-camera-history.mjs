@@ -119,6 +119,8 @@ try {
     console.error(error.message);
   });
   await page.goto(origin + "/ui/index.html");
+  assert.equal(await page.getByLabel("地面标定").count(), 0);
+  assert.equal(await page.getByLabel("相机内参 JSON").count(), 0);
   const id = "00000000-0000-4000-8000-000000000001";
   const dir = join(storage, "jobs", id);
   const intrinsics = {
@@ -399,6 +401,8 @@ try {
     assert.equal((await client.post(cancelled + "/retry")).status(), 202);
     const completed = await waitStatus(cancelled, "completed");
     assert.equal(completed.variant, "fixed_ground");
+    assert.equal(completed.summary.intrinsics.estimated, false);
+    assert.equal(completed.summary.intrinsics.fx, params.fx);
     assert.equal(completed.subjectExport, "available");
 
     // Saved 0.9.2 jobs still retry in their original pelvis-only frame.
@@ -447,16 +451,28 @@ try {
     const broken = await uploadPair("damaged-png", frame.subarray(0, 24));
     const failed = await waitStatus(broken, "failed");
     assert.equal(failed.failure.stage, "tracking");
-    const groundCalibration = page.getByLabel("地面标定");
-    assert.equal(await groundCalibration.inputValue(), "auto");
-    await groundCalibration.selectOption("rect");
-    assert.ok(await page.getByLabel("第二条边长（米）").isVisible());
-    await groundCalibration.selectOption("auto");
+    const uncalibrated = await client.post(origin + "/api/sequences?count=2");
+    assert.equal(uncalibrated.status(), 201);
+    const inferredUrl =
+      origin + "/api/sequences/" + (await uncalibrated.json()).id;
+    const putFrame = (i, data) =>
+      client.put(inferredUrl + "/" + i, {
+        headers: { "content-type": "image/png" },
+        data,
+      });
+    const invalidSize = Buffer.from(frame);
+    invalidSize.writeUInt32BE(0, 16);
+    assert.equal((await putFrame(0, invalidSize)).status(), 400);
+    assert.equal((await putFrame(0, frame)).status(), 200);
+    const mismatched = Buffer.from(frame);
+    mismatched.writeUInt32BE(params.width + 1, 16);
+    assert.equal((await putFrame(1, mismatched)).status(), 400);
+    assert.equal((await putFrame(1, frame)).status(), 200);
+    assert.equal((await client.delete(inferredUrl)).status(), 200);
     await page.getByLabel("输入类型").selectOption("png");
+    assert.equal(await page.getByLabel("地面标定").count(), 0);
+    assert.equal(await page.getByLabel("相机内参 JSON").count(), 0);
     await page.getByLabel("PNG 序列帧").setInputFiles(paths);
-    await page
-      .getByLabel("相机内参 JSON")
-      .setInputFiles(join(sequence, "intrinsics.json"));
     await page.getByRole("button", { name: "反求轨迹", exact: true }).click();
     await page.waitForFunction(
       () =>
@@ -472,6 +488,17 @@ try {
       await context.request.get(await link.evaluate((a) => a.href))
     ).json();
     assert.equal(actual.frames.length, paths.length);
+    const focal =
+      Math.max(params.width, params.height) / (2 * Math.tan(Math.PI / 6));
+    assert.deepEqual(actual.intrinsics, {
+      ...params,
+      fx: focal,
+      fy: focal,
+      cx: params.width / 2,
+      cy: params.height / 2,
+      fps: 25,
+      estimated: true,
+    });
     assert.equal(actual.primary_output, "fixed_ground");
     assert.equal(
       actual.coordinate_system,
@@ -534,7 +561,6 @@ try {
     const video = process.env.CAMERA_TEST_VIDEO;
     await page.getByLabel("输入类型").selectOption("video");
     await page.getByLabel("视频文件").setInputFiles(video);
-    await page.getByLabel("相机内参 JSON").setInputFiles([]);
     await page.getByRole("button", { name: "反求轨迹", exact: true }).click();
     await page.waitForFunction(
       (name) =>

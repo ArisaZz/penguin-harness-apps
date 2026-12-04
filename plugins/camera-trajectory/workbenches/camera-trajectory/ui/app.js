@@ -1,6 +1,5 @@
 import { button, confirmAction, field, hint, node, t } from "./desk-kit.js";
 import { evolutionPanel } from "./evolution.js";
-import { groundCalibration } from "./ground-calibration.js";
 import { trajectoryView } from "./trajectory-view.js";
 import {
   unavailableWorld,
@@ -79,12 +78,12 @@ const errors = {
     "解码后的帧超过 1 GiB，请缩短片段。",
   ),
   invalid_sequence: t(
-    "Check frame count and intrinsics JSON.",
-    "请检查帧数和内参 JSON。",
+    "Select 2 to 3,000 PNG frames from one shot.",
+    "请选择同一镜头的 2 至 3000 帧 PNG。",
   ),
   invalid_png: t(
-    "PNG dimensions must match the intrinsics.",
-    "PNG 尺寸须与内参一致。",
+    "Choose valid PNG frames with matching dimensions.",
+    "请选择尺寸一致的有效 PNG 帧。",
   ),
   queue_full: t(
     "The queue is full. Retry after a job finishes.",
@@ -432,10 +431,6 @@ const pngInput = node("input", {
   accept: "image/png,.png",
   multiple: true,
 });
-const intrinsicsInput = node("input", {
-  type: "file",
-  accept: ".json,application/json",
-});
 const uploadStatus = node("p", { className: "hint", role: "status" });
 const sourceInput = node(
   "select",
@@ -452,8 +447,8 @@ const pngField = field(t("PNG frames", "PNG 序列帧"), pngInput);
 pngField.hidden = true;
 const videoHint = hint(
   t(
-    "MP4, MOV or WebM · One shot up to 120 s. For better accuracy, add camera intrinsics. Without them the solver assumes a 60° field of view along the longer edge.",
-    "MP4、MOV 或 WebM，单镜头最长 120 秒。可选填相机内参以提高精度；仅上传视频时，按画面长边 60° 视角估算。",
+    "MP4, MOV or WebM · One shot up to 120 s.",
+    "MP4、MOV 或 WebM，单镜头最长 120 秒。",
   ),
 );
 sourceInput.addEventListener("change", () => {
@@ -462,21 +457,6 @@ sourceInput.addEventListener("change", () => {
   pngField.hidden = video;
   uploadStatus.textContent = "";
 });
-const groundInput = groundCalibration(() => {
-  const video = sourceInput.value === "video";
-  return [
-    video
-      ? videoInput.files[0]
-      : Array.from(pngInput.files).sort(
-          (a, b) =>
-            a.name.localeCompare(b.name, "en", { numeric: true }) ||
-            a.name.localeCompare(b.name, "en"),
-        )[0],
-    video,
-  ];
-});
-for (const control of [videoInput, pngInput, sourceInput])
-  control.addEventListener("change", groundInput.reload);
 const submitSequence = button(t("Track camera", "反求轨迹"), async () => {
   const video = sourceInput.value === "video";
   const file = videoInput.files[0];
@@ -485,39 +465,27 @@ const submitSequence = button(t("Track camera", "反求轨迹"), async () => {
       a.name.localeCompare(b.name, "en", { numeric: true }) ||
       a.name.localeCompare(b.name, "en"),
   );
-  const k = intrinsicsInput.files[0];
   if (video && !file) {
     uploadStatus.textContent = errors.unsupported_video;
     return;
   }
-  if (!video && (frames.length < 2 || !k)) {
+  if (!video && frames.length < 2) {
     uploadStatus.textContent = t(
-      "Select at least two PNGs and the intrinsics JSON.",
-      "请选择至少两帧 PNG 和内参 JSON。",
+      "Select at least two PNG frames.",
+      "请选择至少两帧 PNG。",
     );
     return;
   }
   submitSequence.disabled = sourceInput.disabled = true;
   let endpoint;
   try {
-    const ground = groundInput.value();
     const base = video ? "videos" : "sequences";
     const query = new URLSearchParams(
       video
         ? { size: String(file.size), name: file.name }
         : { count: String(frames.length), name: frames[0].name },
     );
-    if (k) query.set("calibrated", "1");
-    const calibration = k
-      ? JSON.stringify(JSON.parse(await k.text()))
-      : undefined;
-    if (k && (!calibration || calibration === "null"))
-      throw new Error("invalid_intrinsics");
-    const { id } = await api(base + "?" + query, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: calibration,
-    });
+    const { id } = await api(base + "?" + query, { method: "POST" });
     endpoint = base + "/" + id;
     if (video) {
       const chunk = 4 * 1024 * 1024;
@@ -544,15 +512,7 @@ const submitSequence = button(t("Track camera", "反求轨迹"), async () => {
         });
       }
     }
-    const job = await api(endpoint, {
-      method: "POST",
-      ...(ground
-        ? {
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ ground_calibration: ground }),
-          }
-        : {}),
-    });
+    const job = await api(endpoint, { method: "POST" });
     endpoint = undefined;
     selected = job.id;
     uploadStatus.textContent = "";
@@ -560,10 +520,7 @@ const submitSequence = button(t("Track camera", "反求轨迹"), async () => {
   } catch (error) {
     if (endpoint)
       await api(endpoint, { method: "DELETE" }).catch(() => undefined);
-    uploadStatus.textContent =
-      error instanceof SyntaxError
-        ? errors.invalid_intrinsics
-        : (errors[error.message] ?? error.message);
+    uploadStatus.textContent = errors[error.message] ?? error.message;
   } finally {
     submitSequence.disabled = sourceInput.disabled = false;
   }
@@ -576,9 +533,7 @@ const sequenceCard = card(
     field(t("Input type", "输入类型"), sourceInput),
     videoField,
     pngField,
-    field(t("Camera intrinsics JSON", "相机内参 JSON"), intrinsicsInput),
     videoHint,
-    groundInput.element,
     submitSequence,
     uploadStatus,
   ),
