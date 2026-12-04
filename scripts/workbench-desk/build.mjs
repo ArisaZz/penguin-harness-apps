@@ -1,5 +1,5 @@
 /** Install the shared desk sources beside each standalone workbench before it is packed. */
-import { copyFile, cp, mkdir, rm } from "node:fs/promises";
+import { copyFile, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 
 const shared = new URL("./", import.meta.url);
 const deskApps = [
@@ -35,6 +35,30 @@ for (const file of [
     new URL("workbenches/camera-trajectory/ui/" + file, camera),
   );
 }
+// The experiment chart ends at the final pelvis-relative solver with ground assistance.
+const replay = JSON.parse(
+  await readFile(new URL("docs/archive/evolution-replay.json", camera), "utf8"),
+);
+const pelvisStages = {};
+for (const id of [
+  "baseline",
+  "crossing",
+  "ice",
+  "occlusion",
+  "head",
+  "heading",
+  "fusion",
+  "distant",
+  "follow",
+]) {
+  const stage = replay.stages[id];
+  if (!stage) throw new Error("Missing archived pelvis stage: " + id);
+  pelvisStages[id] = stage;
+}
+await writeFile(
+  new URL("workbenches/camera-trajectory/ui/pelvis-history.json", camera),
+  JSON.stringify({ clips: replay.clips, stages: pelvisStages }) + "\n",
+);
 // This directory is generated and older builds may still contain retired solvers.
 const cameraTools = new URL("workbenches/camera-trajectory/tools/", camera);
 await rm(cameraTools, { recursive: true, force: true });

@@ -213,35 +213,82 @@ try {
   await page.keyboard.press("Escape");
   await page.getByText("实验记录", { exact: true }).click();
   const experiments = page.locator(".camera-evolution");
-  const chart = experiments.getByRole("group", { name: "各轮综合能力分" });
+  const chart = experiments.getByRole("group", {
+    name: "综合回测得分变化（相对骨盆基线）",
+  });
   await chart.waitFor();
-  const history = JSON.parse(
-    await readFile(join(source, "../../docs/evolution.json"), "utf8"),
-  );
-  const points = history.timeline.filter((row) => row.kind !== "product");
-  const line = chart.locator("polyline");
-  assert.equal(await line.count(), 1);
-  assert.equal(
-    await line.evaluate((el) => getComputedStyle(el).stroke),
-    "rgb(17, 24, 39)",
-  );
-  assert.deepEqual(
-    await chart
-      .locator("[data-score]")
-      .evaluateAll((els) => els.map((el) => Number(el.dataset.score))),
-    points.map((row) => row.total),
-  );
-  assert.equal(
-    await chart.locator(".evolution-milestone").count(),
-    history.timeline.length - points.length,
-  );
-  await chart.locator("[data-score]").last().focus();
-  assert.ok(
-    (await experiments.getByRole("status").innerText()).includes(
-      "综合能力分 " + points.at(-1).total.toFixed(2),
+  const archived = JSON.parse(
+    await readFile(
+      fileURLToPath(
+        new URL(
+          "../plugins/camera-trajectory/docs/archive/evolution-replay.json",
+          import.meta.url,
+        ),
+      ),
+      "utf8",
     ),
   );
+  const ids = [
+    "baseline",
+    "crossing",
+    "ice",
+    "occlusion",
+    "head",
+    "heading",
+    "fusion",
+    "distant",
+    "follow",
+  ];
+  const payload = await (
+    await context.request.get(origin + "/ui/pelvis-history.json")
+  ).json();
+  assert.deepEqual(Object.keys(payload.stages), ids);
+  assert.deepEqual(payload.clips, archived.clips);
+  assert.equal(await chart.locator("polyline").count(), 1);
+  assert.equal(
+    await chart
+      .locator("polyline")
+      .evaluate((el) => getComputedStyle(el).stroke),
+    "rgb(17, 24, 39)",
+  );
+  const points = chart.getByRole("button");
+  assert.deepEqual(
+    await points.evaluateAll((els) => els.map((e) => e.dataset.stage)),
+    ids,
+  );
+  const replayFrames = Object.values(archived.clips).reduce(
+    (sum, c) => sum + c.frames,
+    0,
+  );
+  assert.equal(replayFrames, 550);
+  const scores = ids.map((id) => {
+    const clips = Object.values(archived.stages[id].clips);
+    const avg = (fn) => clips.reduce((sum, c) => sum + fn(c), 0) / clips.length;
+    return (
+      100 / (avg((c) => c.ate_cm) + 0.001) +
+      10 / (avg((c) => c.rotation_deg) + 0.001) +
+      10 /
+        (avg((c) => Math.hypot(c.rpe_translation_cm, c.rpe_rotation_deg)) +
+          0.001) -
+      Math.log(clips.reduce((sum, c) => sum + c.elapsed_ms, 0) / replayFrames)
+    );
+  });
+  const plotted = await points.evaluateAll((els) =>
+    els.map((e) => Number(e.dataset.score)),
+  );
+  for (let i = 0; i < scores.length; i++)
+    assert.ok(Math.abs(plotted[i] - (scores[i] - scores[0])) < 1e-9);
+  await chart.getByText("骨盆＋地面辅助", { exact: true }).waitFor();
+  const detail = experiments.getByRole("status");
+  assert.match(await detail.innerText(), /03-plaza-side-follow/);
+  await points.nth(6).click();
+  assert.match(await detail.innerText(), /160\.53、158\.62、40\.77 cm/);
+  await points.nth(7).focus();
+  await page.keyboard.press("Enter");
+  assert.match(await detail.innerText(), /03-forest-crossing/);
   await page.setViewportSize({ width: 375, height: 850 });
+  await points.last().click();
+  assert.match(await detail.innerText(), /50\.1° 降到 6\.8°/);
   const scroll = experiments.locator(".evolution-scroll");
   assert.ok(
     await scroll.evaluate(
@@ -253,14 +300,14 @@ try {
   assert.equal(await experiments.locator("img, select, details").count(), 0);
   assert.doesNotMatch(
     await experiments.textContent(),
-    /九阶段优化记录|五轮 CPU 实验/,
+    /固定地面主|五轮 CPU 实验|九阶段优化记录/,
   );
   assert.ok(
     await page.evaluate(() =>
       performance
         .getEntriesByType("resource")
         .every(
-          (r) => !/evolution-replay\.json|pelvis-convergence\.svg/.test(r.name),
+          (r) => !/\/(evolution\.json|pelvis-convergence\.svg)$/.test(r.name),
         ),
     ),
   );

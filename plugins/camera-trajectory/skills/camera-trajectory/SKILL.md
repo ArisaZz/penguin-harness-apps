@@ -1,7 +1,7 @@
 ---
 name: camera-trajectory
 description: 从单目视频或 PNG 恢复场景机位和骨盆系轨迹，复核地面参考并导出 Blender 动画。
-version: 2026.12.04.9
+version: 2026.12.04.10
 ---
 
 # 相机轨迹反求与导出

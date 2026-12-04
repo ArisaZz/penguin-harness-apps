@@ -667,7 +667,8 @@
 }
 .evolution-chart {
   display: block;
-  min-width: 100%;
+  width: 100%;
+  min-width: 52rem;
   max-width: none;
   height: auto;
   color: var(--wb-muted);
@@ -679,12 +680,8 @@
 .evolution-chart-title {
   font-weight: 650;
 }
-.evolution-grid,
-.evolution-divider {
+.evolution-grid {
   stroke: var(--wb-border);
-}
-.evolution-divider {
-  stroke-dasharray: 3 4;
 }
 .evolution-curve {
   fill: none;
@@ -706,26 +703,15 @@
 .evolution-point:hover .evolution-marker {
   stroke: var(--wb-fg);
 }
-.evolution-point.rejected .evolution-marker {
-  fill: var(--wb-canvas);
-  stroke: var(--wb-muted);
-}
-.evolution-point.holdout .evolution-marker {
-  fill: var(--wb-tone-info-fg);
+.evolution-point[aria-pressed="true"] .evolution-marker {
+  r: 6.5px;
 }
 .evolution-hit {
   fill: transparent;
 }
-.evolution-key {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem 0.9rem;
-  font-size: 0.82rem;
-  color: var(--wb-muted);
-}
 .evolution-detail {
-  min-height: 3.5rem;
-  white-space: pre-line;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
   color: var(--wb-fg);
   font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
@@ -734,6 +720,12 @@
   border-radius: var(--wb-radius);
 }
 
+.evolution-detail p {
+  margin: 0.3rem 0;
+}
+.evolution-detail small {
+  color: var(--wb-muted);
+}
 .evolution-milestone {
   color: var(--wb-muted);
 }
@@ -744,13 +736,6 @@
 .evolution-gain {
   font-weight: 650;
   color: var(--wb-fg);
-}
-.evolution-retreat {
-  color: var(--wb-muted);
-  font-size: 9px;
-}
-.evolution-split {
-  font-size: 10px;
 }
 .camera-coordinate-help {
   margin-block: 0.35rem 0.7rem;
