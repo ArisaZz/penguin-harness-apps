@@ -93,6 +93,14 @@ const errors = {
     "The workbench connection was interrupted. Check the server and retry.",
     "工作台连接中断。请检查服务端后重试。",
   ),
+  tracking_environment_unavailable: t(
+    "Check the tracking environment before submitting.",
+    "请先展开环境自检，修复当前输入所需的依赖。",
+  ),
+  export_script_missing: t(
+    "Reinstall the workbench to restore blender_export.py.",
+    "请重新安装工作台以恢复 blender_export.py。",
+  ),
   executable_missing: t(
     "Check the Blender executable on the server.",
     "请检查服务端的 Blender 路径。",
@@ -424,20 +432,22 @@ show3d.title = t(
 const environmentChecks = node("ul", {
   className: "camera-environment-checks",
 });
-const environmentStatus = node("p", { className: "hint", role: "status" });
+const environmentStatus = node("span", {
+  className: "camera-environment-status",
+  role: "status",
+});
 const checkEnvironment = button(
   t("Check again", "重新检查"),
-  () => void refreshEnvironment(),
+  () => void refreshEnvironment(true),
 );
 const environmentCard = node(
   "details",
   { className: "camera-environment" },
-  node("summary", {}, t("Blender environment", "Blender 环境")),
+  node("summary", {}, t("Environment check", "环境自检"), environmentStatus),
   node(
     "div",
     { className: "camera-card-body" },
     environmentChecks,
-    environmentStatus,
     checkEnvironment,
   ),
 );
@@ -472,6 +482,7 @@ sourceInput.addEventListener("change", () => {
   videoField.hidden = videoHint.hidden = !video;
   pngField.hidden = video;
   uploadStatus.textContent = "";
+  updateEnvironmentState();
 });
 const submitSequence = button(t("Track camera", "反求轨迹"), async () => {
   const video = sourceInput.value === "video";
@@ -538,8 +549,13 @@ const submitSequence = button(t("Track camera", "反求轨迹"), async () => {
     if (endpoint)
       await api(endpoint, { method: "DELETE" }).catch(() => undefined);
     uploadStatus.textContent = errors[error.message] ?? error.message;
+    if (error.message === "tracking_environment_unavailable") {
+      environmentCard.open = true;
+      await refreshEnvironment();
+    }
   } finally {
-    submitSequence.disabled = sourceInput.disabled = false;
+    sourceInput.disabled = false;
+    updateEnvironmentState();
   }
 });
 const sequenceCard = node(
@@ -559,6 +575,7 @@ const sequenceCard = node(
     videoHint,
     submitSequence,
     uploadStatus,
+    environmentCard,
   ),
 );
 
@@ -670,6 +687,7 @@ newTask.setAttribute("aria-label", t("New task", "新建任务"));
 newTask.setAttribute("aria-controls", sequenceCard.id);
 newTask.setAttribute("aria-expanded", "false");
 function setFormOpen(open) {
+  if (open && sequenceCard.hidden) void refreshEnvironment();
   sequenceCard.hidden = !open;
   newTask.setAttribute("aria-expanded", String(open));
 }
@@ -719,7 +737,17 @@ const exportMenu = node(
   "details",
   { className: "camera-export" },
   exportTrigger,
-  node("div", { className: "camera-export-menu" }, actions, environmentCard),
+  node(
+    "div",
+    { className: "camera-export-menu" },
+    actions,
+    button(t("Environment check", "环境自检"), () => {
+      exportMenu.open = false;
+      setFormOpen(true);
+      environmentCard.open = true;
+      environmentCard.querySelector("summary").focus();
+    }),
+  ),
 );
 document.addEventListener("click", (event) => {
   if (exportMenu.open && !exportMenu.contains(event.target))
@@ -839,38 +867,121 @@ function renderProgress(job) {
   );
 }
 
-async function refreshEnvironment() {
+const reinstallTools = t(
+  "Reinstall the workbench to restore its tools and weights.",
+  "请重新安装工作台，恢复随包提供的脚本和权重。",
+);
+const installPackages = t(
+  "Install tools/requirements.txt in the selected Python environment.",
+  "请在上方 Python 解释器对应的环境中安装 tools/requirements.txt。",
+);
+const installVideoTools = t(
+  "Install FFmpeg and ffprobe on the server PATH.",
+  "请安装 FFmpeg 和 ffprobe，并加入服务进程的 PATH。",
+);
+const environmentLabels = {
+  python: [
+    "Python",
+    t(
+      "Set PENGUIN_CAMERA_PYTHON to a working interpreter.",
+      "请将 PENGUIN_CAMERA_PYTHON 指向可用的 Python 解释器。",
+    ),
+  ],
+  numpy: ["NumPy", installPackages],
+  opencv: ["OpenCV / PNG", installPackages],
+  solver: [
+    t("Tracking and validation scripts", "求解与校验脚本"),
+    reinstallTools,
+  ],
+  models: [t("CPU model weights", "CPU 模型权重"), reinstallTools],
+  decoder: [t("Video decoding script", "视频解码脚本"), reinstallTools],
+  ffmpeg: ["FFmpeg", installVideoTools],
+  ffprobe: ["ffprobe", installVideoTools],
+  blender: [
+    t("Blender (.blend export)", "Blender（导出 .blend）"),
+    t(
+      "Install Blender or set PENGUIN_CAMERA_BLENDER.",
+      "请安装 Blender 或设置 PENGUIN_CAMERA_BLENDER。",
+    ),
+  ],
+  exportScript: [
+    t("Blender export script", "Blender 导出脚本"),
+    errors.export_script_missing,
+  ],
+};
+const checkLabels = {
+  ok: t("Ready", "就绪"),
+  warning: t("Version differs", "版本有差异"),
+  error: t("Unavailable", "不可用"),
+  skipped: t("Dependency unavailable", "前置依赖未就绪"),
+};
+
+function updateEnvironmentState() {
+  const ready = runtime?.ready[sourceInput.value];
+  submitSequence.disabled =
+    sourceInput.disabled || checkingEnvironment || !ready;
+  if (checkingEnvironment) {
+    environmentStatus.textContent = t("Checking…", "正在检查…");
+  } else if (!runtime) {
+    environmentStatus.textContent = t(
+      "Check failed. Try again.",
+      "检查失败，请重新检查。",
+    );
+  } else if (!ready) {
+    environmentStatus.textContent =
+      sourceInput.value === "video" && runtime.ready.png
+        ? t("Video unavailable · PNG ready", "视频不可用 · PNG 可用")
+        : t("Tracking unavailable", "当前输入无法反求");
+  } else {
+    const notes = [t("Tracking ready", "可反求")];
+    if (!runtime.ready.blend)
+      notes.push(t(".blend export unavailable", ".blend 导出不可用"));
+    if (
+      Object.values(runtime.checks).some((check) => check.status === "warning")
+    )
+      notes.push(t("Version differs", "版本有差异"));
+    environmentStatus.textContent = notes.join(" · ");
+  }
+}
+
+async function refreshEnvironment(force = false) {
   if (checkingEnvironment) return;
   checkingEnvironment = true;
   checkEnvironment.disabled = true;
+  updateEnvironmentState();
   try {
-    runtime = await api("environment");
-    const { executable, version } = runtime.blender;
+    runtime = await api(force ? "environment?refresh=1" : "environment");
+    const { checks } = runtime;
     environmentChecks.replaceChildren(
-      node(
-        "li",
-        {},
-        "Blender · " +
-          (version || t("Unavailable", "不可用")) +
-          " · " +
-          executable,
-      ),
-    );
-    environmentStatus.textContent = version
-      ? ""
-      : t(
-          "To build .blend files, install Blender on the server or set PENGUIN_CAMERA_BLENDER. JSON and script downloads are available.",
-          "生成 .blend 需要在服务端安装 Blender，或设置 PENGUIN_CAMERA_BLENDER。仍可下载 JSON 和导出脚本。",
+      ...Object.entries(environmentLabels).map(([key, [label, fix]]) => {
+        const { status, detail, expected } = checks[key];
+        const text = [
+          checkLabels[status],
+          key === "models" && status === "ok"
+            ? t(`${detail} models loaded`, `已加载 ${detail} 个模型`)
+            : detail,
+          expected && t("Tested version ", "已验证版本 ") + expected,
+        ];
+        if (key === "python" || key === "blender")
+          text.push(runtime[key].executable);
+        if (status === "error") text.push(fix);
+        return node(
+          "li",
+          {},
+          node("strong", {}, label),
+          " · " + text.filter(Boolean).join(" · "),
         );
-    render();
-  } catch {
-    environmentStatus.textContent = t(
-      "Could not check Blender.",
-      "无法检查 Blender。",
+      }),
     );
+    if (!runtime.ready[sourceInput.value]) environmentCard.open = true;
+  } catch {
+    runtime = null;
+    environmentChecks.replaceChildren();
   } finally {
     checkingEnvironment = false;
     checkEnvironment.disabled = false;
+    updateEnvironmentState();
+    render();
   }
 }
 
@@ -1257,12 +1368,12 @@ function displayMetrics(job) {
           await refresh();
         } catch (error) {
           message(error.message, true);
-          control.disabled = !runtime?.blender.version;
+          control.disabled = !runtime?.ready.blend;
         }
       },
     );
     exportButton.disabled =
-      job.subjectExport === "queued" || exporting || !runtime?.blender.version;
+      job.subjectExport === "queued" || exporting || !runtime?.ready.blend;
     group.append(exportButton);
   }
   actions.append(
@@ -1380,7 +1491,7 @@ function render() {
     JSON.stringify(job?.blends),
     job?.subjectExport,
     job?.canDelete,
-    runtime?.blender?.version,
+    runtime?.ready.blend,
   ].join("/");
   if (metricsRevision !== metricsKey) {
     metricsRevision = metricsKey;

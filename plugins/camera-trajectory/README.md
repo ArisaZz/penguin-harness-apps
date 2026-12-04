@@ -4,7 +4,7 @@
 
 New jobs track the camera in a fixed ground frame from video or PNG sequences on a local CPU. The origin is the first supported camera projected onto the floor. Z points upward.
 
-## Fixed-ground tracking (0.9.15)
+## Fixed-ground tracking (0.9.16)
 
 Use automatic registration for square tiles, pavement directions or floor parallax verified against scene verticals. Ground distances in jobs submitted through the workbench use relative units. Unsupported frames carry null poses. The default JSON and Blender export use the same ground camera. Blender uses the longest contiguous supported span.
 
@@ -17,6 +17,8 @@ Open **Experiment history** to view the black capability-score curve through rou
 Run `npm ci` and `npm run build:desks` from the repository root, then register the package with `penguin plugin install /absolute/path/to/package`. Enable Camera Trajectory in the host plugin library.
 
 Version 0.7.12 learns a signed pelvis azimuth from the existing head, hip and foot features. The anatomical solver checks the agreement of successive body observations and applies a stationary-pose constraint when image changes are confined to the head. Sustained occlusion uses the previous sequence decoder. The output records `diagnostics.part_heading_enabled` and per-frame `stationary_root_weight` when a hold is applied.
+
+Expand **Environment check** under **New task** to inspect the server interpreter, packages, tracking scripts, CPU weights, video tools and Blender. Choose **Check again** after fixing a dependency. PNG input can run without the video decoder. Tracking and JSON downloads can run without Blender. Working versions that differ from the tested dependencies are flagged.
 
 ## Track a video
 

@@ -315,7 +315,7 @@ export default {
         const { dataDir } = host.dataPaths();
         const root = path.join(dataDir, "jobs");
         const environment = process.env;
-        const runtime = cameraEnvironment(environment);
+        const runtime = cameraEnvironment(environment, tools);
         const queue: Work[] = [];
         const uploads = new Map<string, Upload>();
         const owned = new Set<string>();
@@ -765,6 +765,14 @@ export default {
             const ext = path.extname(name).slice(1).toLowerCase();
             if (video && !Object.hasOwn(media, ext))
               return { status: 400, body: { error: "unsupported_video" } };
+            const report = await runtime.check();
+            if (!report.ready[video ? "video" : "png"])
+              return {
+                status: 503,
+                body: { error: "tracking_environment_unavailable" },
+              };
+            if (uploads.size + owned.size >= 5 || disposed)
+              return { status: 429, body: { error: "queue_full" } };
             const job: Job = {
               id: randomUUID(),
               createdAt: new Date().toISOString(),
@@ -981,7 +989,7 @@ export default {
           if (request.path === "/environment" && request.method === "GET") {
             return {
               headers: { "cache-control": "no-store" },
-              body: { blender: await runtime.checkBlender() },
+              body: await runtime.check(request.query.refresh === "1"),
             };
           }
           if (request.path === "/jobs" && request.method === "GET") {
@@ -1115,7 +1123,10 @@ export default {
             const mode = readBlendMode(request.query.mode, job.summary);
             if (!mode)
               return { status: 400, body: { error: "invalid_blend_mode" } };
-            if (!(await runtime.checkBlender()).version)
+            const report = await runtime.check();
+            if (!report.ready.blend && report.blender.version)
+              return { status: 409, body: { error: "export_script_missing" } };
+            if (!report.blender.version)
               return { status: 409, body: { error: "executable_missing" } };
             if (job.status !== "completed" || owned.has(id))
               return { status: 409, body: { error: "job_busy" } };

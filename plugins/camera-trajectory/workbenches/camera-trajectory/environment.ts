@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
+import { access } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 const run = promisify(execFile);
@@ -54,7 +55,13 @@ function blenderExecutable(env: NodeJS.ProcessEnv) {
   return "blender";
 }
 
-export function cameraEnvironment(env: NodeJS.ProcessEnv) {
+type Check = {
+  status: "ok" | "warning" | "skipped" | "error";
+  detail?: string;
+  expected?: string;
+};
+
+export function cameraEnvironment(env: NodeJS.ProcessEnv, tools: string) {
   const blender = () => blenderExecutable(env);
   function python() {
     if (env.PENGUIN_CAMERA_PYTHON) return env.PENGUIN_CAMERA_PYTHON;
@@ -74,20 +81,132 @@ export function cameraEnvironment(env: NodeJS.ProcessEnv) {
     return process.platform === "win32" ? "python" : "python3";
   }
 
-  async function checkBlender() {
-    const executable = blender();
+  async function version(executable: string, flag: string, pattern: RegExp) {
     try {
-      const { stdout } = await run(executable, ["--version"], {
+      const { stdout, stderr } = await run(executable, [flag], {
         env,
         timeout: 10_000,
+        maxBuffer: 128 * 1024,
         encoding: "utf8",
       });
-      const version = stdout.match(/^Blender (.+)$/m)?.[1];
-      return { executable, version };
+      return (stdout + stderr).match(pattern)?.[1]?.trim();
     } catch {
-      return { executable };
+      return undefined;
     }
   }
 
-  return { blender, checkBlender, python };
+  async function inspectPython() {
+    const executable = python();
+    const detected = await version(
+      executable,
+      "--version",
+      /^Python ([^\r\n]+)/m,
+    );
+    const checks: Record<
+      "python" | "numpy" | "opencv" | "solver" | "models" | "decoder",
+      Check
+    > = {
+      python: { status: detected ? "ok" : "error", detail: detected },
+      numpy: { status: "skipped" },
+      opencv: { status: "skipped" },
+      solver: { status: "skipped" },
+      models: { status: "skipped" },
+      decoder: { status: "skipped" },
+    };
+    if (detected) {
+      if (!detected.startsWith("3.11.")) {
+        checks.python = {
+          status: "warning",
+          detail: detected,
+          expected: "3.11",
+        };
+      }
+      try {
+        const { stdout } = await run(
+          executable,
+          ["-B", path.join(tools, "check_environment.py")],
+          {
+            env: { ...env, OPENBLAS_NUM_THREADS: "1", OMP_NUM_THREADS: "1" },
+            timeout: 20_000,
+            maxBuffer: 128 * 1024,
+            encoding: "utf8",
+          },
+        );
+        Object.assign(checks, JSON.parse(stdout));
+      } catch (error) {
+        const e = error as { stderr?: string; message?: string };
+        checks.solver = {
+          status: "error",
+          detail: (e.stderr?.trim().split("\n").at(-1) || e.message)?.slice(
+            0,
+            350,
+          ),
+        };
+      }
+    }
+    return { executable, checks };
+  }
+
+  async function inspect() {
+    const executable = blender();
+    const [py, ffmpeg, ffprobe, blenderVersion, exportScript] =
+      await Promise.all([
+        inspectPython(),
+        version("ffmpeg", "-version", /^ffmpeg version (\S+)/m),
+        version("ffprobe", "-version", /^ffprobe version (\S+)/m),
+        version(executable, "--version", /^Blender ([^\r\n]+)/m),
+        access(path.join(tools, "blender_export.py"), constants.R_OK).then(
+          () => true,
+          () => false,
+        ),
+      ]);
+    const binary = (detail?: string): Check => ({
+      status: detail ? "ok" : "error",
+      detail,
+    });
+    const checks = {
+      ...py.checks,
+      ffmpeg: binary(ffmpeg),
+      ffprobe: binary(ffprobe),
+      blender: binary(blenderVersion),
+      exportScript: { status: exportScript ? "ok" : "error" } as Check,
+    };
+    const usable = (c: Check) => c.status === "ok" || c.status === "warning";
+    const png = [
+      checks.python,
+      checks.numpy,
+      checks.opencv,
+      checks.solver,
+      checks.models,
+    ].every(usable);
+    return {
+      checks,
+      python: { executable: py.executable },
+      blender: { executable, version: blenderVersion },
+      ready: {
+        png,
+        video: png && usable(checks.decoder) && !!ffmpeg && !!ffprobe,
+        blend: !!blenderVersion && exportScript,
+      },
+    };
+  }
+
+  type Report = Awaited<ReturnType<typeof inspect>>;
+  let cached: { report: Report; expires: number } | undefined;
+  let pending: Promise<Report> | undefined;
+  function check(force = false) {
+    if (pending) return pending;
+    if (!force && cached && cached.expires > Date.now())
+      return Promise.resolve(cached.report);
+    pending = inspect()
+      .then((report) => {
+        cached = { report, expires: Date.now() + 60_000 };
+        return report;
+      })
+      .finally(() => {
+        pending = undefined;
+      });
+    return pending;
+  }
+  return { blender, python, check };
 }

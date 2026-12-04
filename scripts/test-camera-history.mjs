@@ -10,7 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, extname, join } from "node:path";
+import { basename, extname, isAbsolute, join } from "node:path";
 import { once } from "node:events";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { pipeline } from "node:stream/promises";
@@ -208,6 +208,87 @@ try {
       await page.getByRole("button", { name: /新建任务/ }).click();
   };
   await page.getByLabel("输入类型").waitFor();
+  const environment = page.locator(".camera-environment");
+  const submit = page.getByRole("button", { name: "反求轨迹", exact: true });
+  const recheck = environment.getByRole("button", { name: "重新检查" });
+  const initial = await (
+    await context.request.get(origin + "/api/environment")
+  ).json();
+  await environment.locator("li").first().waitFor({ state: "attached" });
+  if (!(await recheck.isVisible()))
+    await environment.locator("summary").click();
+  async function checkAgain() {
+    const result = page.waitForResponse((r) =>
+      r.url().endsWith("/api/environment?refresh=1"),
+    );
+    await recheck.click();
+    const report = await (await result).json();
+    await page.waitForFunction(
+      () => !document.querySelector(".camera-environment button").disabled,
+    );
+    return report;
+  }
+  const original = {
+    PATH: process.env.PATH,
+    PENGUIN_CAMERA_PYTHON: process.env.PENGUIN_CAMERA_PYTHON,
+    PENGUIN_CAMERA_BLENDER: process.env.PENGUIN_CAMERA_BLENDER,
+  };
+  const missing = join(temp, "missing-executable");
+  try {
+    process.env.PENGUIN_CAMERA_PYTHON = missing;
+    const noPython = await checkAgain();
+    assert.equal(noPython.checks.python.status, "error");
+    assert.equal(noPython.checks.models.status, "skipped");
+    assert.equal(noPython.ready.blend, initial.ready.blend);
+    assert.ok(await submit.isDisabled());
+    assert.match(await environment.innerText(), /PENGUIN_CAMERA_PYTHON/);
+    for (const route of ["videos?size=10&name=test.mp4", "sequences?count=2"]) {
+      const refused = await context.request.post(origin + "/api/" + route);
+      assert.equal(refused.status(), 503);
+      assert.equal(
+        (await refused.json()).error,
+        "tracking_environment_unavailable",
+      );
+    }
+    if (initial.ready.png && isAbsolute(initial.python.executable)) {
+      process.env.PENGUIN_CAMERA_PYTHON = initial.python.executable;
+      process.env.PENGUIN_CAMERA_BLENDER = missing;
+      const noBlender = await checkAgain();
+      assert.deepEqual(noBlender.ready, { ...initial.ready, blend: false });
+      process.env.PATH = temp;
+      const pngOnly = await checkAgain();
+      assert.deepEqual(pngOnly.ready, {
+        png: true,
+        video: false,
+        blend: false,
+      });
+      assert.equal(pngOnly.checks.ffprobe.status, "error");
+      assert.ok(await submit.isDisabled());
+      const refused = await context.request.post(
+        origin + "/api/videos?size=10&name=test.mp4",
+      );
+      assert.equal(refused.status(), 503);
+      await page.getByLabel("输入类型").selectOption("png");
+      assert.ok(await submit.isEnabled());
+      const allowed = await context.request.post(
+        origin + "/api/sequences?count=2",
+      );
+      assert.equal(allowed.status(), 201);
+      await context.request.delete(
+        origin + "/api/sequences/" + (await allowed.json()).id,
+      );
+      await page.getByLabel("输入类型").selectOption("video");
+    }
+  } finally {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  const repaired = await checkAgain();
+  assert.deepEqual(repaired.ready, initial.ready);
+  assert.equal(await submit.isEnabled(), initial.ready.video);
+  await environment.locator("summary").click();
   await showHistory();
   await drawer.getByText("暂无任务。", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
@@ -396,7 +477,7 @@ try {
   const env = await (
     await context.request.get(origin + "/api/environment")
   ).json();
-  if (env.blender.version) {
+  if (env.ready.blend) {
     for (const mode of ["world", "subject"]) {
       const path = "/api/jobs/" + id + "/blend?mode=" + mode;
       assert.equal((await context.request.post(origin + path)).status(), 202);
@@ -668,7 +749,7 @@ try {
       subject.coordinate_system,
       "blender_z_up_camera_to_subject_root_quaternion_wxyz",
     );
-    if (env.blender.version) {
+    if (env.ready.blend) {
       await page
         .getByRole("button", { name: "生成相机相对人物 .blend" })
         .click();

@@ -54,6 +54,7 @@ await rm(cameraTools, { recursive: true, force: true });
 await mkdir(cameraTools, { recursive: true });
 for (const file of [
   "blender_export.py",
+  "check_environment.py",
   "verify_trajectory.py",
   "decode_video.py",
   "pelvis_solver.py",
