@@ -185,12 +185,35 @@ try {
       world_unit: "relative",
     },
   };
-  await page.getByText("暂无任务。", { exact: true }).waitFor();
-  const comparison = page.locator("details").filter({
-    has: page.getByText("0.6.0 · 留出集对比", { exact: true }),
+  const historyButton = page.getByRole("button", {
+    name: "历史任务",
+    exact: true,
   });
-  await comparison.locator("summary").click();
-  await comparison.getByRole("rowheader", { name: "headvote" }).waitFor();
+  const drawer = page.getByRole("dialog", { name: "历史任务" });
+  const showHistory = async () => {
+    if (!(await drawer.isVisible())) await historyButton.click();
+  };
+  const selectJob = async (jobId) => {
+    await showHistory();
+    await drawer.locator(`[data-job-id="${jobId}"]`).click();
+    await drawer.waitFor({ state: "hidden" });
+  };
+  const showExports = async () => {
+    if (!(await page.locator(".camera-export[open]").count()))
+      await page.locator(".camera-export > summary").click();
+  };
+  const showForm = async () => {
+    if (!(await page.getByLabel("输入类型").isVisible()))
+      await page.getByRole("button", { name: /新建任务/ }).click();
+  };
+  await page.getByLabel("输入类型").waitFor();
+  await showHistory();
+  await drawer.getByText("暂无任务。", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByText("实验记录", { exact: true }).click();
+  await page.getByText("0.6.0 · 留出集对比", { exact: true }).click();
+  await page.getByRole("rowheader", { name: "headvote" }).waitFor();
+  await page.getByText("实验记录", { exact: true }).click();
   for (const [method, route, status, error] of [
     ["POST", "jobs", 410, "solver_removed"],
     ["POST", "sequences", 400, "invalid_sequence"],
@@ -216,20 +239,20 @@ try {
     await writeFile(join(dir, "images", name), png);
   await writeFile(join(dir, "trajectory.json"), JSON.stringify(trajectory));
   await writeFile(join(dir, "job.json"), JSON.stringify(job));
-  await page.getByRole("button", { name: /Saved sequence/ }).click();
+  await selectJob(id);
   await page.getByRole("button", { name: "世界系", exact: true }).click();
   await page.getByRole("heading", { name: "相机在场景中的轨迹" }).waitFor();
-  await page.locator(".camera-3d-frame[data-frame='0']").waitFor();
+  await page.locator(".camera-frame[data-frame='0']").waitFor();
   await page.getByRole("button", { name: "相机相对人物", exact: true }).click();
   await page.getByRole("heading", { name: "相机相对骨盆的轨迹" }).waitFor();
   await page.locator("canvas.camera-3d").focus();
   await page.keyboard.press("ArrowRight");
-  await page.locator(".camera-3d-frame[data-frame='1']").waitFor();
+  await page.locator(".camera-frame[data-frame='1']").waitFor();
   // Sequence playback is available by pointer as well as keyboard and restarts at the end.
   await page.getByRole("button", { name: "播放", exact: true }).click();
   await page.getByRole("button", { name: "播放", exact: true }).waitFor();
   assert.equal(
-    await page.getByRole("slider", { name: "序列帧" }).inputValue(),
+    await page.getByRole("slider", { name: "回放帧" }).inputValue(),
     "1",
   );
   for (const width of [1180, 768, 375]) {
@@ -239,26 +262,59 @@ try {
         document.querySelector(selector).getBoundingClientRect();
       const player = rect(".camera-player"),
         graph = rect(".camera-3d");
-      const form = rect(".camera-form"),
-        title = rect(".camera-form label span");
       return {
         overflow: document.documentElement.scrollWidth - innerWidth,
         playerTop: player.top,
         graphTop: graph.top,
         graphLeft: graph.left,
         playerRight: player.right,
-        playerBottom: player.bottom,
-        formInset: title.left - form.left,
       };
     });
     assert.equal(boxes.overflow, 0);
-    assert.ok(boxes.formInset >= 12);
+    assert.ok(await page.getByRole("button", { name: /新建任务/ }).isVisible());
     if (width > 850) {
       assert.ok(Math.abs(boxes.playerTop - boxes.graphTop) <= 1);
       assert.ok(boxes.graphLeft >= boxes.playerRight);
-    } else assert.ok(boxes.graphTop >= boxes.playerBottom);
+    } else {
+      assert.ok(await page.locator(".camera-player").isVisible());
+      assert.ok(await page.locator("canvas.camera-3d").isHidden());
+      await page.getByRole("button", { name: "轨迹", exact: true }).click();
+      assert.ok(await page.locator(".camera-player").isHidden());
+      assert.ok(await page.locator("canvas.camera-3d").isVisible());
+      await page.getByRole("button", { name: "俯视图", exact: true }).click();
+      assert.equal(
+        await page.locator(".camera-frame").getAttribute("data-frame"),
+        "1",
+      );
+      await page.getByRole("button", { name: "上一帧" }).click();
+      await page.locator('.camera-frame[data-frame="0"]').waitFor();
+      await page.getByRole("button", { name: "3D 视图", exact: true }).click();
+      await page.getByRole("button", { name: "原片", exact: true }).click();
+      await page.getByRole("button", { name: "下一帧" }).click();
+      await page.locator('.camera-frame[data-frame="1"]').waitFor();
+      assert.ok(
+        (await page.locator(".camera-player img").getAttribute("src")).endsWith(
+          "index=1",
+        ),
+      );
+    }
   }
   await page.setViewportSize({ width: 1280, height: 850 });
+  await page.getByText("轨迹曲线", { exact: true }).click();
+  const plot = page.getByLabel("随时间变化的仰角和距离");
+  await plot.click({ position: { x: 8, y: 12 } });
+  await page.locator('.camera-frame[data-frame="0"]').waitFor();
+  await page
+    .locator(".camera-3d-distance")
+    .filter({ hasText: "3.16 m" })
+    .waitFor();
+  await page.getByRole("button", { name: "下一帧" }).click();
+  await page
+    .locator(".camera-3d-distance")
+    .filter({ hasText: "3.20 m" })
+    .waitFor();
+  await page.getByText("轨迹曲线", { exact: true }).click();
+  await showExports();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     page.locator('a[href$="/trajectory?download=1"]').click(),
@@ -313,8 +369,8 @@ try {
       floorRequests.push(req.url().split("/").pop());
   };
   page.on("request", recordFloorRequests);
-  await page.locator(`[data-job-id="${fixedId}"]`).click();
-  await page.getByText("在「自检与导出」补算骨盆轨迹后即可回放。").waitFor();
+  await selectJob(fixedId);
+  await page.getByText("在文件名旁补算骨盆轨迹后即可回放。").waitFor();
   assert.ok(await page.getByRole("group", { name: "坐标系" }).isHidden());
   assert.ok(await page.locator("canvas.camera-3d").isHidden());
   assert.deepEqual(floorRequests, []);
@@ -346,7 +402,7 @@ try {
   );
   assert.deepEqual(floorRequests, ["subject"]);
   page.off("request", recordFloorRequests);
-  await page.locator(`[data-job-id="${id}"]`).click();
+  await selectJob(id);
   assert.equal(
     (await context.request.delete(origin + "/api/jobs/" + fixedId)).status(),
     200,
@@ -469,6 +525,7 @@ try {
     assert.equal((await putFrame(1, mismatched)).status(), 400);
     assert.equal((await putFrame(1, frame)).status(), 200);
     assert.equal((await client.delete(inferredUrl)).status(), 200);
+    await showForm();
     await page.getByLabel("输入类型").selectOption("png");
     assert.equal(await page.getByLabel("地面标定").count(), 0);
     assert.equal(await page.getByLabel("相机内参 JSON").count(), 0);
@@ -476,13 +533,14 @@ try {
     await page.getByRole("button", { name: "反求轨迹", exact: true }).click();
     await page.waitForFunction(
       () =>
-        document.querySelector(".camera-status")?.textContent === "可下载" &&
+        document.querySelector(".camera-status")?.textContent === "已完成" &&
         document
           .querySelector(".camera-caption")
           ?.textContent.includes("00000.png"),
       undefined,
       { timeout: 180_000 },
     );
+    await showExports();
     const link = page.locator('a[href$="/trajectory?download=1"]');
     const actual = await (
       await context.request.get(await link.evaluate((a) => a.href))
@@ -559,17 +617,19 @@ try {
   }
   if (process.env.CAMERA_TEST_VIDEO) {
     const video = process.env.CAMERA_TEST_VIDEO;
+    await showForm();
     await page.getByLabel("输入类型").selectOption("video");
     await page.getByLabel("视频文件").setInputFiles(video);
     await page.getByRole("button", { name: "反求轨迹", exact: true }).click();
     await page.waitForFunction(
       (name) =>
         document.querySelector(".camera-caption")?.textContent.includes(name) &&
-        document.querySelector(".camera-status")?.textContent === "可下载" &&
+        document.querySelector(".camera-status")?.textContent === "已完成" &&
         document.querySelector('a[href$="/trajectory?download=1"]') != null,
       basename(video),
       { timeout: 180_000 },
     );
+    await showExports();
     const link = page.locator('a[href$="/trajectory?download=1"]');
     const data = await (
       await context.request.get(await link.evaluate((a) => a.href))
@@ -587,18 +647,25 @@ try {
     assert.ok(data.frames.length >= 2);
     const videoPlayer = page.locator("video");
     assert.ok(await videoPlayer.isVisible());
-    assert.ok(await page.getByRole("slider", { name: "序列帧" }).isHidden());
-    await videoPlayer.evaluate((v) => v.play());
+    assert.ok(await page.getByRole("slider", { name: "回放帧" }).isVisible());
+    await page.getByRole("button", { name: "下一帧" }).click();
+    await page.locator('.camera-frame[data-frame="1"]').waitFor();
+    assert.ok(
+      Math.abs(
+        (await videoPlayer.evaluate((v) => v.currentTime)) - 1 / data.fps,
+      ) < 0.001,
+    );
+    await page.getByRole("button", { name: "播放", exact: true }).click();
     await page.waitForFunction(
       () =>
         document.querySelector("video").currentTime > 0 &&
-        Number(document.querySelector(".camera-3d-frame").dataset.frame) > 0,
+        Number(document.querySelector(".camera-frame").dataset.frame) > 0,
     );
     await videoPlayer.evaluate((v) => {
       v.pause();
       v.currentTime = 0;
     });
-    await page.locator(".camera-3d-frame[data-frame='0']").waitFor();
+    await page.locator(".camera-frame[data-frame='0']").waitFor();
     // Simulate a source that the browser cannot decode. The job already has extracted frames.
     const videoUrl = await videoPlayer.evaluate((v) => v.src);
     const videoJob = page.locator(
@@ -608,9 +675,10 @@ try {
     await page.route(videoUrl, (route) =>
       route.fulfill({ contentType: "video/mp4", body: "unsupported media" }),
     );
-    await page.getByRole("button", { name: /Saved sequence/ }).click();
-    await page.locator(`[data-job-id="${videoId}"]`).click();
-    const slider = page.getByRole("slider", { name: "序列帧" });
+    await selectJob(id);
+    await selectJob(videoId);
+    const slider = page.getByRole("slider", { name: "回放帧" });
+    await page.locator(".camera-player img").waitFor();
     await slider.waitFor();
     assert.equal(
       await slider.getAttribute("max"),
@@ -618,12 +686,12 @@ try {
     );
     await page.getByRole("button", { name: "播放", exact: true }).click();
     await page.waitForFunction(
-      () =>
-        Number(document.querySelector(".camera-3d-frame").dataset.frame) > 0,
+      () => Number(document.querySelector(".camera-frame").dataset.frame) > 0,
     );
     if (data.frames.length > 10)
       await page.getByRole("button", { name: "暂停", exact: true }).click();
     assert.ok(await videoPlayer.isHidden());
+    await page.getByText("求解详情", { exact: true }).click();
     await page
       .getByText(
         data.world.status === "observable"
@@ -653,13 +721,15 @@ try {
     page.locator(".camera-history li").filter({
       has: page.locator(`[data-job-id="${jobId}"]`),
     });
-  await openJob.click();
+  await selectJob(id);
+  await showHistory();
+  await rowFor(otherId).locator("summary").click();
   const removeOther = rowFor(otherId).getByRole("button", {
     name: "删除",
     exact: true,
   });
   await removeOther.click();
-  const dialog = page.getByRole("dialog");
+  const dialog = page.locator("dialog.confirm");
   await dialog.getByText(/Failed test/).waitFor();
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   assert.equal(
@@ -681,6 +751,7 @@ try {
     ).status(),
     405,
   );
+  await rowFor(id).locator("summary").click();
   await rowFor(id).getByRole("button", { name: "删除", exact: true }).click();
   await dialog.getByRole("button", { name: "删除任务", exact: true }).click();
   await openJob.waitFor({ state: "detached" });
@@ -695,13 +766,15 @@ try {
     await (await context.request.get(origin + "/api/jobs")).json()
   ).jobs;
   await page.reload();
+  await showHistory();
   if (remaining.length) {
     await page
       .locator(`[data-job-id="${remaining[0].id}"][aria-pressed="true"]`)
       .waitFor();
   } else {
     await page.getByText("暂无任务。", { exact: true }).waitFor();
-    await page.getByText("尚未选择历史轨迹。", { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByLabel("输入类型").waitFor();
     assert.equal(
       await page.locator('a[href$="/trajectory?download=1"]').count(),
       0,

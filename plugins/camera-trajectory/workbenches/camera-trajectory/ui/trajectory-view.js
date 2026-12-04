@@ -379,7 +379,6 @@ export function trajectoryView(seek) {
   const distance = node("dd", { className: "camera-3d-distance" });
   const direction = node("dd", { className: "camera-3d-direction" });
   const alignment = node("dd", { className: "camera-3d-alignment" });
-  const frameText = node("span", { className: "camera-3d-frame" });
   const describe = node(
     "p",
     { className: "camera-3d-help" },
@@ -414,16 +413,10 @@ export function trajectoryView(seek) {
     "div",
     { className: "camera-3d-view" },
     display,
-    node(
-      "div",
-      { className: "camera-3d-caption" },
-      frameText,
-      Object.assign(button(t("Reset view", "复位视角"), reset), {
-        title: t("Reset the view (R)", "复位视角（R）"),
-      }),
-    ),
-    details,
-    describe,
+    Object.assign(button(t("Reset view", "复位视角"), reset), {
+      className: "camera-reset",
+      title: t("Reset the view (R)", "复位视角（R）"),
+    }),
   );
   const ctx = display.getContext("2d");
   const scene = document.createElement("canvas");
@@ -436,7 +429,6 @@ export function trajectoryView(seek) {
     peoplePreview = [];
   let size = [];
   let index = 0;
-  let total = 0;
   let pending = 0;
   let zoomEnd = 0;
   let staticDirty = true;
@@ -458,11 +450,7 @@ export function trajectoryView(seek) {
     invalidate();
   }
 
-  function setFrame(
-    trajectory,
-    frame,
-    frameCount = trajectory?.frames.length ?? 0,
-  ) {
+  function setFrame(trajectory, frameIndex) {
     if (data !== trajectory) {
       data = trajectory;
       samples = pathSamples(data?.frames ?? []);
@@ -484,8 +472,32 @@ export function trajectoryView(seek) {
       shownFrame = undefined;
       staticDirty = true;
     }
-    index = frame;
-    total = frameCount;
+    index = frameIndex;
+    if (shownFrame !== index) {
+      shownFrame = index;
+      const sample = data?.frames[index];
+      const frame = sample?.position ? sample : null;
+      const delta =
+        frame && (!data?.isWorld || frame.subjectPosition)
+          ? frame.position.map(
+              (value, i) => value - (frame.subjectPosition ?? root)[i],
+            )
+          : null;
+      const range = delta && Math.hypot(...delta);
+      const forward = frame && rotate(frame.quaternion, [0, 0, -1]);
+      distance.textContent = range == null ? "—" : range.toFixed(2) + " m";
+      direction.textContent = forward
+        ? forward
+            .map((v) => (Math.abs(v) < 0.005 ? "0.00" : v.toFixed(2)))
+            .join(" / ")
+        : "—";
+      alignment.textContent =
+        range > 0
+          ? (
+              Math.acos(clamp(-dot(forward, delta) / range, -1, 1)) * degrees
+            ).toFixed(1) + "°"
+          : "—";
+    }
     if (!element.hidden) schedule();
   }
 
@@ -543,35 +555,6 @@ export function trajectoryView(seek) {
     const frame = sample?.position ? sample : null;
     if (frame)
       cameraMarker(ctx, projection.project, frame, view.radius, data?.isWorld);
-    if (shownFrame !== index || !frameText.textContent) {
-      shownFrame = index;
-      frameText.dataset.frame = total ? String(index) : "";
-      frameText.textContent = total
-        ? t(`Frame ${index + 1} / ${total}`, `第 ${index + 1} / ${total} 帧`)
-        : t("Current frame", "当前帧");
-      if (sample && !frame)
-        frameText.textContent += t(" · pose gap", " · 位姿缺测");
-      const delta =
-        frame && (!data?.isWorld || frame.subjectPosition)
-          ? frame.position.map(
-              (value, i) => value - (frame.subjectPosition ?? root)[i],
-            )
-          : null;
-      const range = delta && Math.hypot(...delta);
-      const forward = frame && rotate(frame.quaternion, [0, 0, -1]);
-      distance.textContent = range == null ? "—" : range.toFixed(2) + " m";
-      direction.textContent = forward
-        ? forward
-            .map((v) => (Math.abs(v) < 0.005 ? "0.00" : v.toFixed(2)))
-            .join(" / ")
-        : "—";
-      alignment.textContent =
-        range > 0
-          ? (
-              Math.acos(clamp(-dot(forward, delta) / range, -1, 1)) * degrees
-            ).toFixed(1) + "°"
-          : "—";
-    }
   }
 
   function pan(dx, dy) {
@@ -698,5 +681,5 @@ export function trajectoryView(seek) {
     invalidate();
   });
   new ResizeObserver(schedule).observe(display);
-  return { element, setFrame, reset };
+  return { element, details, help: describe, setFrame, reset };
 }

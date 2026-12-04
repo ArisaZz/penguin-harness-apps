@@ -485,8 +485,7 @@ export function evolutionPanel() {
   );
   const panel = node(
     "section",
-    { className: "camera-card camera-evolution" },
-    node("h2", {}, t("Optimization history", "优化记录")),
+    { className: "camera-evolution" },
     poseComparison("0.6.0", "./pelvis-reacquire.json", false),
     poseComparison("0.5.1", "./pelvis-recovery.json", true),
     poseComparison("0.5.0", "./pelvis-inclination.json", true),

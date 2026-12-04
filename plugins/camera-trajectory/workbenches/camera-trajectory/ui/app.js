@@ -20,7 +20,7 @@ const phases = {
     "正在求解相机相对骨盆的轨迹",
   ),
   exporting: t("Building Blender file", "正在生成 Blender 文件"),
-  completed: t("Ready", "可下载"),
+  completed: t("Ready", "已完成"),
   cancelled: t("Cancelled", "已取消"),
   failed: t("Failed", "失败"),
 };
@@ -134,6 +134,7 @@ let checkingEnvironment = false;
 let previewIndex = -1;
 let sequencePlayback;
 let nativeFailed = false;
+let presentedTime;
 
 const exportModes = {
   world: t("World", "世界系"),
@@ -159,7 +160,7 @@ const cancelJob = button(t("Cancel task", "取消任务"), async () => {
 });
 cancelJob.hidden = true;
 const player = node("video", {
-  controls: true,
+  controls: false,
   preload: "metadata",
   playsInline: true,
 });
@@ -173,14 +174,35 @@ const sequenceSeek = node("input", {
   max: "0",
   value: "0",
 });
-sequenceSeek.setAttribute("aria-label", t("Sequence frame", "序列帧"));
-sequenceSeek.addEventListener("input", requestSequenceFrame);
-const sequenceToggle = button(t("Play", "播放"), toggleSequence);
+sequenceSeek.setAttribute("aria-label", t("Playback frame", "回放帧"));
+sequenceSeek.addEventListener("input", () =>
+  seekFrame(Number(sequenceSeek.value)),
+);
+const sequenceToggle = button(t("Play", "播放"), togglePlayback);
+sequenceToggle.className = "camera-play";
+const previousFrame = button("‹", () => stepFrame(-1));
+const nextFrame = button("›", () => stepFrame(1));
+for (const [control, label] of [
+  [previousFrame, t("Previous frame", "上一帧")],
+  [nextFrame, t("Next frame", "下一帧")],
+]) {
+  control.setAttribute("aria-label", label);
+  control.title = label;
+}
+const timecode = node("span", { className: "camera-time" });
+const frameCounter = node("span", { className: "camera-frame" });
 const sequenceControls = node(
   "div",
-  { className: "camera-sequence-controls", hidden: true },
-  sequenceToggle,
+  { className: "camera-transport", hidden: true },
+  node(
+    "div",
+    { className: "camera-transport-buttons" },
+    sequenceToggle,
+    previousFrame,
+    nextFrame,
+  ),
   sequenceSeek,
+  node("div", { className: "camera-readout" }, timecode, frameCounter),
 );
 const previewNotice = node("p", {
   className: "hint camera-preview-notice",
@@ -189,7 +211,7 @@ const previewNotice = node("p", {
 });
 sequencePreview.addEventListener("load", () => {
   if (
-    sequenceControls.hidden ||
+    sequencePreview.hidden ||
     !sequencePreview.currentSrc ||
     sequencePreview.currentSrc !== sequencePreview.src
   )
@@ -206,7 +228,7 @@ sequencePreview.addEventListener("load", () => {
   draw();
 });
 sequencePreview.addEventListener("error", () => {
-  if (sequenceControls.hidden || !sequencePreview.getAttribute("src")) return;
+  if (sequencePreview.hidden || !sequencePreview.getAttribute("src")) return;
   stopSequence();
   previewNotice.hidden = false;
   previewNotice.textContent = t(
@@ -230,7 +252,8 @@ const empty = node(
   t("No saved trajectory selected.", "尚未选择历史轨迹。"),
 );
 const filename = node("strong");
-const timecode = node("small");
+const clipMeta = node("span", { className: "camera-clip-meta" });
+const recovery = node("div", { className: "camera-recovery" });
 const history = node("ul", { className: "camera-history" });
 const historyNotice = node("p", {
   className: "camera-history-notice",
@@ -250,7 +273,7 @@ const coordinateSwitch = node(
   "div",
   {
     role: "group",
-    "aria-label": t("Coordinate system", "坐标系"),
+    ariaLabel: t("Coordinate system", "坐标系"),
     hidden: true,
   },
   selectWorld,
@@ -349,7 +372,7 @@ const pelvisLegend = node(
 const legend = node(
   "details",
   { className: "camera-view-legend" },
-  node("summary", {}, t("What is this?", "这是什么？")),
+  node("summary", {}, t("Trajectory legend", "轨迹图例")),
   node(
     "ul",
     {},
@@ -398,15 +421,6 @@ show3d.title = t(
   "检查三维位置和镜头朝向",
 );
 
-function card(title, ...children) {
-  return node(
-    "section",
-    { className: "camera-card" },
-    node("h2", {}, title),
-    ...children,
-  );
-}
-
 const environmentChecks = node("ul", {
   className: "camera-environment-checks",
 });
@@ -415,8 +429,10 @@ const checkEnvironment = button(
   t("Check again", "重新检查"),
   () => void refreshEnvironment(),
 );
-const environmentCard = card(
-  t("Blender export", "Blender 导出"),
+const environmentCard = node(
+  "details",
+  { className: "camera-environment" },
+  node("summary", {}, t("Blender environment", "Blender 环境")),
   node(
     "div",
     { className: "camera-card-body" },
@@ -514,9 +530,10 @@ const submitSequence = button(t("Track camera", "反求轨迹"), async () => {
     }
     const job = await api(endpoint, { method: "POST" });
     endpoint = undefined;
+    setFormOpen(false);
     selected = job.id;
     uploadStatus.textContent = "";
-    await refresh();
+    await refresh(true);
   } catch (error) {
     if (endpoint)
       await api(endpoint, { method: "DELETE" }).catch(() => undefined);
@@ -525,8 +542,14 @@ const submitSequence = button(t("Track camera", "反求轨迹"), async () => {
     submitSequence.disabled = sourceInput.disabled = false;
   }
 });
-const sequenceCard = card(
-  t("New tracking job", "新建轨迹反求任务"),
+const sequenceCard = node(
+  "section",
+  {
+    id: "camera-new-task",
+    className: "camera-card camera-new-task",
+    hidden: true,
+  },
+  node("h2", {}, t("New tracking job", "新建轨迹反求任务")),
   node(
     "div",
     { className: "camera-card-body camera-form" },
@@ -545,7 +568,7 @@ const viewSwitch = node(
   coordinateSwitch,
   node(
     "div",
-    { role: "group", "aria-label": t("Projection", "投影方式") },
+    { role: "group", ariaLabel: t("Projection", "投影方式") },
     show3d,
     showTop,
   ),
@@ -555,12 +578,6 @@ const playbackBody = node(
   { className: "camera-panel-body" },
   perspective.element,
   plan,
-  coordinateHelp,
-  worldUnavailable,
-  worldPathKey,
-  worldTravel,
-  legend,
-  worldCheck.element,
 );
 const playbackNotice = node("p", {
   className: "hint camera-coordinate-help",
@@ -574,16 +591,171 @@ const curveKey = node(
   distanceKey,
 );
 
+const curvePanel = node(
+  "details",
+  { className: "camera-disclosure" },
+  node("summary", {}, t("Trajectory curves", "轨迹曲线")),
+  curveKey,
+  curves,
+);
+const detailsPanel = node(
+  "details",
+  { className: "camera-disclosure" },
+  node("summary", {}, t("Solver details", "求解详情")),
+  metrics,
+  quality,
+  worldUnavailable,
+  worldPathKey,
+  worldTravel,
+  worldCheck.element,
+  coordinateHelp,
+  legend,
+  perspective.help,
+);
+const sourcePanel = node(
+  "section",
+  { className: "camera-preview-card" },
+  node(
+    "div",
+    { className: "camera-panel-heading" },
+    node("h2", {}, t("Source footage", "原片")),
+  ),
+  node("div", { className: "camera-player" }, empty, player, sequencePreview),
+  previewNotice,
+);
+const pathPanel = node(
+  "section",
+  { className: "camera-path-card" },
+  node("div", { className: "camera-panel-heading" }, pathHeading, viewSwitch),
+  playbackNotice,
+  playbackBody,
+);
+const panels = node(
+  "div",
+  { className: "camera-grid" },
+  sourcePanel,
+  pathPanel,
+);
+const sourceTab = button(t("Source footage", "原片"), () => switchPanel(false));
+const pathTab = button(t("Trajectory", "轨迹"), () => switchPanel(true));
+function switchPanel(path) {
+  panels.dataset.active = path ? "path" : "source";
+  sourceTab.setAttribute("aria-pressed", String(!path));
+  pathTab.setAttribute("aria-pressed", String(path));
+}
+switchPanel(false);
+const panelSwitch = node(
+  "div",
+  { className: "camera-mobile-switch", role: "group" },
+  sourceTab,
+  pathTab,
+);
+panelSwitch.setAttribute("aria-label", t("Playback view", "回放视图"));
+
 function setPlaybackNotice(text) {
   if (playbackNotice.textContent !== text) playbackNotice.textContent = text;
   playbackNotice.hidden = !text;
-  playbackBody.hidden =
-    viewSwitch.hidden =
-    curves.hidden =
-    curveKey.hidden =
-      Boolean(text);
+  playbackBody.hidden = viewSwitch.hidden = Boolean(text);
+  curvePanel.hidden = perspective.details.hidden = Boolean(text) || !trajectory;
 }
-
+const newTask = button(
+  t("New task", "新建任务"),
+  () => {
+    setFormOpen(sequenceCard.hidden);
+    if (!sequenceCard.hidden) sourceInput.focus();
+  },
+  true,
+);
+newTask.setAttribute("aria-label", t("New task", "新建任务"));
+newTask.setAttribute("aria-controls", sequenceCard.id);
+newTask.setAttribute("aria-expanded", "false");
+function setFormOpen(open) {
+  sequenceCard.hidden = !open;
+  newTask.setAttribute("aria-expanded", String(open));
+}
+const drawerTitle = t("Task history", "历史任务");
+const closeHistory = button(t("Close", "关闭"), () => drawer.close());
+const drawer = node(
+  "dialog",
+  { id: "camera-history", className: "camera-drawer" },
+  node(
+    "div",
+    { className: "camera-drawer-header" },
+    node("h2", { id: "camera-history-heading" }, drawerTitle),
+    closeHistory,
+  ),
+  historyNotice,
+  history,
+);
+drawer.setAttribute("aria-labelledby", "camera-history-heading");
+const openHistory = button(drawerTitle, () => {
+  exportMenu.open = false;
+  drawer.showModal();
+  openHistory.setAttribute("aria-expanded", "true");
+  drawer
+    .querySelector('[aria-pressed="true"]')
+    ?.scrollIntoView({ block: "nearest" });
+});
+openHistory.setAttribute("aria-haspopup", "dialog");
+openHistory.setAttribute("aria-controls", drawer.id);
+openHistory.setAttribute("aria-expanded", "false");
+drawer.addEventListener("close", () => {
+  openHistory.setAttribute("aria-expanded", "false");
+  openHistory.focus();
+});
+drawer.addEventListener("click", (event) => {
+  if (event.target !== drawer) return;
+  const box = drawer.getBoundingClientRect();
+  if (
+    event.clientX < box.left ||
+    event.clientX > box.right ||
+    event.clientY < box.top ||
+    event.clientY > box.bottom
+  )
+    drawer.close();
+});
+const exportTrigger = node("summary", {}, t("Export", "导出"));
+const exportMenu = node(
+  "details",
+  { className: "camera-export" },
+  exportTrigger,
+  node("div", { className: "camera-export-menu" }, actions, environmentCard),
+);
+document.addEventListener("click", (event) => {
+  if (exportMenu.open && !exportMenu.contains(event.target))
+    exportMenu.open = false;
+});
+exportMenu.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    exportMenu.open = false;
+    exportTrigger.focus();
+  }
+});
+const caption = node(
+  "div",
+  { className: "camera-caption", hidden: true },
+  node("div", { className: "camera-clip" }, filename, clipMeta),
+  status,
+  cancelJob,
+  recovery,
+);
+const playback = node(
+  "section",
+  { className: "camera-playback camera-card", hidden: true },
+  panelSwitch,
+  panels,
+  sequenceControls,
+  perspective.details,
+);
+const experiments = node(
+  "details",
+  { className: "camera-disclosure" },
+  node("summary", {}, t("Experiment history", "实验记录")),
+);
+experiments.addEventListener("toggle", () => {
+  if (experiments.open && experiments.childElementCount === 1)
+    experiments.append(evolutionPanel());
+});
 document.body.append(
   node(
     "main",
@@ -592,81 +764,29 @@ document.body.append(
       "header",
       {},
       node("img", { src: "./icon.svg", alt: "" }),
+      node("h1", {}, title),
       node(
         "div",
-        { className: "camera-heading" },
-        node("h1", {}, title),
-        hint(
-          t(
-            "Track a camera from a video or PNG sequence.",
-            "从视频或 PNG 序列反求机位。",
-          ),
-        ),
+        { className: "camera-toolbar" },
+        openHistory,
+        exportMenu,
+        newTask,
       ),
     ),
+    sequenceCard,
+    caption,
+    progressPanel,
+    playback,
     node(
       "div",
-      { className: "content camera-grid" },
-      node(
-        "section",
-        { className: "camera-card camera-preview-card" },
-        node(
-          "div",
-          { className: "camera-panel-heading" },
-          node("h2", {}, t("Source preview", "素材预览")),
-        ),
-        node(
-          "div",
-          { className: "camera-panel-body" },
-          node(
-            "div",
-            { className: "camera-player" },
-            empty,
-            player,
-            sequencePreview,
-          ),
-          sequenceControls,
-          node(
-            "div",
-            { className: "camera-caption", hidden: true },
-            filename,
-            timecode,
-          ),
-          previewNotice,
-          curves,
-          curveKey,
-        ),
-      ),
-      node(
-        "section",
-        { className: "camera-card camera-path-card" },
-        node(
-          "div",
-          { className: "camera-panel-heading" },
-          pathHeading,
-          viewSwitch,
-        ),
-        playbackNotice,
-        playbackBody,
-      ),
-      card(
-        t("History", "历史任务"),
-        history,
-        historyNotice,
-        status,
-        progressPanel,
-        cancelJob,
-      ),
-      card(t("Checks and export", "自检与导出"), metrics, quality, actions),
-      sequenceCard,
-      environmentCard,
+      { className: "camera-inspection" },
+      curvePanel,
+      detailsPanel,
+      experiments,
     ),
-    evolutionPanel(),
   ),
+  drawer,
 );
-
-const caption = document.querySelector(".camera-caption");
-
 async function api(route, options) {
   const response = await fetch("../api/" + route, options);
   const result = await response.json().catch(() => null);
@@ -678,6 +798,7 @@ function message(value, error = false, details = null) {
   const current = details ? failureText(details) : (errors[value] ?? value);
   if (status.textContent !== (current ?? ""))
     status.textContent = current ?? "";
+  if (error) caption.hidden = false;
   status.title = error ? String(value ?? "") : "";
   status.classList.toggle("error", error);
 }
@@ -775,6 +896,7 @@ async function deleteHistoryJob(job) {
     if (selected === job.id)
       selected =
         jobs[Math.min(Math.max(0, index), jobs.length - 1)]?.id ?? null;
+    if (!jobs.length) setFormOpen(true);
     historyNotice.textContent = t(
       `Deleted “${job.name}”.`,
       `已删除「${job.name}」。`,
@@ -795,6 +917,8 @@ async function deleteHistoryJob(job) {
 
 function historyItem(job) {
   const b = button("", () => {
+    drawer.close();
+    setFormOpen(false);
     historyNotice.hidden = true;
     selected = job.id;
     render();
@@ -806,11 +930,9 @@ function historyItem(job) {
     node(
       "small",
       {},
-      [
-        t("Local", "本地"),
-        phases[job.status],
-        new Date(job.createdAt).toLocaleString(),
-      ].join(" · "),
+      [phases[job.status], new Date(job.createdAt).toLocaleString()].join(
+        " · ",
+      ),
     ),
   );
   const remove = button(t("Delete", "删除"), () => deleteHistoryJob(job));
@@ -818,7 +940,20 @@ function historyItem(job) {
   remove.setAttribute("aria-describedby", "task-name-" + job.id);
   remove.disabled = !job.canDelete || deleting !== null;
   if (!job.canDelete) remove.title = errors.job_busy;
-  return node("li", {}, b, remove);
+  const more = node("summary", {}, "⋯");
+  more.setAttribute("aria-label", t("Task actions", "任务操作"));
+  more.setAttribute("aria-describedby", "task-name-" + job.id);
+  return node(
+    "li",
+    {},
+    b,
+    node(
+      "details",
+      { className: "camera-history-more", name: "history-actions" },
+      more,
+      remove,
+    ),
+  );
 }
 
 function link(label, id, artifact) {
@@ -833,12 +968,22 @@ function displayMetrics(job) {
   const summary = job?.summary;
   metrics.replaceChildren();
   actions.replaceChildren();
+  recovery.replaceChildren();
+  quality.removeAttribute("title");
   if (!summary) {
+    actions.append(
+      hint(
+        t(
+          "Downloads appear when a result is ready.",
+          "任务生成结果后即可下载。",
+        ),
+      ),
+    );
     if (
       ["pelvis", "fixed_ground", "subject_relative"].includes(job?.variant) &&
       ["cancelled", "failed"].includes(job.status)
     ) {
-      actions.append(
+      recovery.append(
         button(t("Retry tracking", "重新反求"), async (event) => {
           const control = event.currentTarget;
           control.disabled = true;
@@ -1016,7 +1161,10 @@ function displayMetrics(job) {
         ? t(" Intrinsics are estimated.", " 内参为估计值。")
         : "");
   }
-  actions.append(
+  const subjectExports = node("div", { className: "camera-export-group" });
+  const sceneExports = node("div", { className: "camera-export-group" });
+  const primaryGroup = fixed ? sceneExports : subjectExports;
+  primaryGroup.append(
     link(
       fixed
         ? t("Fixed-ground JSON", "固定地面 JSON")
@@ -1029,7 +1177,7 @@ function displayMetrics(job) {
   );
   if (fixed) {
     if (job.subjectExport === "available") {
-      actions.append(
+      subjectExports.append(
         link(
           t("Camera in pelvis JSON", "相机相对骨盆 JSON"),
           job.id,
@@ -1043,7 +1191,7 @@ function displayMetrics(job) {
           t("Pelvis trajectory unavailable.", "骨盆轨迹未生成。"),
         );
         if (job.subjectFailure) notice.title = failureText(job.subjectFailure);
-        actions.append(notice);
+        recovery.append(notice);
       }
       const secondary = button(
         failed
@@ -1061,10 +1209,10 @@ function displayMetrics(job) {
         },
       );
       secondary.disabled = job.canDelete === false;
-      actions.append(secondary);
+      recovery.append(secondary);
     }
   }
-  actions.append(link(t("Blender script", "Blender 脚本"), job.id, "script"));
+
   const all = job.blends ?? {};
   const exporting = Object.values(all).includes("queued");
   const worldAvailable =
@@ -1081,9 +1229,10 @@ function displayMetrics(job) {
           ? t("World (relative scale)", "世界系（相对尺度）")
           : standardLabel;
     if (mode === "world" && !worldAvailable) continue;
+    const group = mode === "subject" ? subjectExports : sceneExports;
     const endpoint = `blend?mode=${mode}`;
     if (all[mode] === "available") {
-      actions.append(
+      group.append(
         link(
           t(`Download ${label} .blend`, `下载${label} .blend`),
           job.id,
@@ -1093,7 +1242,7 @@ function displayMetrics(job) {
       continue;
     }
     if (all[mode] === "queued") {
-      actions.append(
+      group.append(
         hint(t(`Building ${label} .blend…`, `正在生成${label} .blend…`)),
       );
       continue;
@@ -1114,8 +1263,13 @@ function displayMetrics(job) {
     );
     exportButton.disabled =
       job.subjectExport === "queued" || exporting || !runtime?.blender.version;
-    actions.append(exportButton);
+    group.append(exportButton);
   }
+  actions.append(
+    subjectExports,
+    sceneExports,
+    link(t("Blender script", "Blender 脚本"), job.id, "script"),
+  );
 }
 
 function failureText(failure) {
@@ -1167,6 +1321,7 @@ function render() {
     stopSequence();
     player.pause();
     nativeFailed = false;
+    presentedTime = undefined;
     displayed = job?.id ?? null;
     trajectory = null;
     worldData = null;
@@ -1178,12 +1333,12 @@ function render() {
     showCoordinates(false);
     loaded = null;
     requestVersion += 1;
-    sequenceControls.hidden = true;
+    sequencePreview.hidden = true;
     sequenceSeek.value = "0";
     previewIndex = -1;
     sequencePreview.removeAttribute("src");
     previewNotice.hidden = true;
-    caption.hidden = !job;
+
     filename.textContent = job?.name ?? "";
     if (job && job.container !== "png") {
       player.src = "../api/jobs/" + job.id + "/video";
@@ -1196,21 +1351,21 @@ function render() {
     job?.container === "png" ||
     (nativeFailed && job?.videoUpload && job.frameCount > 0);
   player.hidden = !job || sequence || nativeFailed;
-  sequenceControls.hidden = sequencePreview.hidden = !sequence;
+  sequencePreview.hidden = !sequence;
+  sequenceControls.hidden = !job;
+  playback.hidden = !job;
+  caption.hidden = !job && !status.classList.contains("error");
+  detailsPanel.hidden = !job?.summary;
   empty.hidden = !!job && (!nativeFailed || sequence);
   if (!empty.hidden)
-    empty.textContent = job
-      ? t(
-          "This video cannot be played in this browser.",
-          "浏览器无法播放此视频。",
-        )
-      : t("No saved trajectory selected.", "尚未选择历史轨迹。");
-  if (sequence) {
-    sequenceSeek.max = String(Math.max(0, (job.frameCount ?? 1) - 1));
-    sequenceToggle.disabled = sequenceSeek.disabled = !(job.frameCount > 1);
-    if (job.frameCount && !sequencePreview.hasAttribute("src"))
-      requestSequenceFrame();
-  }
+    empty.textContent = t(
+      "This video cannot be played in this browser.",
+      "浏览器无法播放此视频。",
+    );
+  // Media events paint the source and trajectory together. A history poll only updates the controls.
+  syncTransport();
+  if (sequence && job.frameCount && !sequencePreview.hasAttribute("src"))
+    requestSequenceFrame();
   {
     const notice = job?.error ?? job?.blendError;
     message(
@@ -1232,6 +1387,10 @@ function render() {
     displayMetrics(job);
   }
   renderProgress(job);
+  if (!job) curvePanel.hidden = true;
+  status.dataset.ready = String(
+    job?.status === "completed" && !status.classList.contains("error"),
+  );
   const fixed =
     job?.variant === "fixed_ground" ||
     job?.summary?.primary_output === "fixed_ground";
@@ -1240,12 +1399,12 @@ function render() {
       setPlaybackNotice(
         job.subjectExport === "failed"
           ? t(
-              "Pelvis tracking failed. Retry under Checks and export.",
-              "骨盆轨迹未生成，可在「自检与导出」重试。",
+              "Pelvis tracking failed. Retry from the task header.",
+              "骨盆轨迹未生成，可在文件名旁重试。",
             )
           : t(
-              "Add the pelvis trajectory under Checks and export to play this saved job.",
-              "在「自检与导出」补算骨盆轨迹后即可回放。",
+              "Add the pelvis trajectory from the task header to play this saved job.",
+              "在文件名旁补算骨盆轨迹后即可回放。",
             ),
       );
     } else if (job.status === "failed" || job.status === "cancelled") {
@@ -1309,6 +1468,7 @@ function render() {
 
 let refreshing = false;
 let listVersion = 0;
+let firstList = true;
 async function refresh(force = false) {
   if (refreshing && !force) return;
   const version = ++listVersion;
@@ -1316,7 +1476,10 @@ async function refresh(force = false) {
   try {
     const response = await api("jobs");
     if (version !== listVersion) return;
+    const becameEmpty = jobs.length > 0 && response.jobs.length === 0;
     jobs = response.jobs;
+    if ((firstList && !jobs.length) || becameEmpty) setFormOpen(true);
+    firstList = false;
     if (!jobs.some((job) => job.id === selected))
       selected = jobs[0]?.id ?? null;
     render();
@@ -1519,7 +1682,7 @@ function drawCurves(ctx, w, h, { frames, isWorld, jumps }) {
 }
 
 function requestSequenceFrame() {
-  if (!displayed || sequenceControls.hidden) return;
+  if (!displayed || sequencePreview.hidden) return;
   const url = "../api/jobs/" + displayed + "/frame?index=" + sequenceSeek.value;
   if (
     sequencePreview.getAttribute("src") !== url ||
@@ -1528,19 +1691,46 @@ function requestSequenceFrame() {
     sequencePreview.src = url;
 }
 
+function displayPlaybackState(playing) {
+  if (sequenceToggle.dataset.playing === String(playing)) return;
+  sequenceToggle.textContent = playing ? t("Pause", "暂停") : t("Play", "播放");
+  sequenceToggle.dataset.playing = String(playing);
+}
+
 function stopSequence() {
   clearInterval(sequencePlayback);
   sequencePlayback = undefined;
-  sequenceToggle.textContent = t("Play", "播放");
+  displayPlaybackState(false);
+}
+
+function togglePlayback() {
+  if (sequenceToggle.disabled) return;
+  if (!sequencePreview.hidden) return toggleSequence();
+  if (!player.paused) return player.pause();
+  if (player.ended) player.currentTime = 0;
+  void player.play().catch((error) => {
+    if (error.name === "AbortError") return;
+    previewNotice.textContent = t(
+      "Playback could not start.",
+      "未能开始播放。",
+    );
+    previewNotice.hidden = false;
+  });
+}
+
+function stepFrame(delta) {
+  player.pause();
+  stopSequence();
+  seekFrame(Number(sequenceSeek.value) + delta);
 }
 
 function toggleSequence() {
   if (sequencePlayback !== undefined) return stopSequence();
-  if (sequenceControls.hidden || sequenceToggle.disabled) return;
+  if (sequencePreview.hidden || sequenceToggle.disabled) return;
   const last = Number(sequenceSeek.max);
   if (Number(sequenceSeek.value) === last) sequenceSeek.value = "0";
   requestSequenceFrame();
-  sequenceToggle.textContent = t("Pause", "暂停");
+  displayPlaybackState(true);
   const fps =
     trajectory?.fps ??
     jobs.find((job) => job.id === displayed)?.summary?.fps ??
@@ -1554,56 +1744,98 @@ function toggleSequence() {
   }, 1000 / fps);
 }
 
-function seekFrame(index) {
-  if (!trajectory) return;
-  const i = Math.max(
-    0,
-    Math.min(trajectory.frames.length - 1, Math.round(index)),
-  );
-  if (sequenceControls.hidden) {
-    if (!player.hidden && player.readyState)
-      player.currentTime = trajectory.frames[i].t;
-  } else {
-    sequenceSeek.value = String(i);
-    requestSequenceFrame();
-  }
+function playbackInfo() {
+  const job = jobs.find((entry) => entry.id === displayed);
+  const fps = trajectory?.fps ?? job?.summary?.fps ?? 25;
+  const nativeDuration = player.hidden ? NaN : player.duration;
+  const count =
+    trajectory?.frames.length ||
+    job?.frameCount ||
+    job?.summary?.frames ||
+    (Number.isFinite(nativeDuration) ? Math.ceil(nativeDuration * fps) : 0);
+  return {
+    fps,
+    count,
+    duration: Number.isFinite(nativeDuration) ? nativeDuration : count / fps,
+  };
 }
 
-function draw(videoTime) {
+function seekFrame(index) {
+  const { fps, count } = playbackInfo();
+  if (!count) return;
+  presentedTime = undefined;
+  const i = Math.max(0, Math.min(count - 1, Math.round(index)));
+  sequenceSeek.value = String(i);
+  if (!sequencePreview.hidden) requestSequenceFrame();
+  else if (!player.hidden && player.readyState)
+    player.currentTime = trajectory?.frames[i]?.t ?? i / fps;
+}
+
+function syncTransport() {
+  if (!displayed) {
+    clipMeta.textContent = "";
+    return 0;
+  }
+  const { fps, count, duration } = playbackInfo();
+  const png = !sequencePreview.hidden;
+  const time = png
+    ? Math.max(0, previewIndex) / fps
+    : !player.paused && !player.seeking && presentedTime != null
+      ? presentedTime
+      : player.currentTime;
+  const index = Math.max(0, Math.min(count - 1, Math.round(time * fps)));
+  sequenceSeek.max = String(Math.max(0, count - 1));
+  if (!png && !player.seeking) sequenceSeek.value = String(index);
+  const requested = Number(sequenceSeek.value);
+  const ready = count > 0 && (png || (!player.hidden && player.readyState > 0));
+  sequenceToggle.disabled = sequenceSeek.disabled = !ready || count < 2;
+  previousFrame.disabled = !ready || requested === 0;
+  nextFrame.disabled = !ready || requested >= count - 1;
+  const playing = png
+    ? sequencePlayback !== undefined
+    : !player.paused && !player.ended;
+  displayPlaybackState(playing);
+  timecode.textContent = count
+    ? time.toFixed(2) + " / " + duration.toFixed(2) + " s"
+    : "—";
+  const sample = (worldMode ? worldData : pelvisData)?.frames[index];
+  const state =
+    sample && !sample.position
+      ? t("Pose gap", "位姿缺测")
+      : !worldMode && sample?.occlusion_recovery === "out_of_view"
+        ? t("Subject out of view · estimated", "人物出画 · 位姿为估计")
+        : !worldMode && sample?.occlusion_bridged
+          ? t("Estimated pose", "位姿为估计")
+          : "";
+  frameCounter.textContent = count
+    ? [
+        t(`Frame ${index + 1} / ${count}`, `第 ${index + 1} / ${count} 帧`),
+        state,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
+  frameCounter.dataset.frame = count ? String(index) : "";
+  clipMeta.textContent = count
+    ? [
+        duration.toFixed(2) + " s",
+        t(`${count} frames`, `${count} 帧`),
+        fps + " fps",
+      ].join(" · ")
+    : "";
+  return index;
+}
+
+function draw() {
   const view = worldMode ? worldData : pelvisData;
   const top = plan.hidden ? null : plot(plan, view, drawPlan);
-  const side = plot(curves, view, drawCurves);
+  const side =
+    curvePanel.open && !curvePanel.hidden
+      ? plot(curves, view, drawCurves)
+      : null;
   const fs = trajectory?.frames ?? [];
-  const png = !sequenceControls.hidden;
-  const time = png
-    ? Math.max(0, previewIndex) / (trajectory?.fps ?? 25)
-    : typeof videoTime === "number"
-      ? videoTime
-      : player.currentTime;
-  const duration = png
-    ? trajectory
-      ? (fs.length - 1) / trajectory.fps
-      : NaN
-    : player.duration;
-  const index = fs.length
-    ? Math.min(fs.length - 1, Math.round(time * trajectory.fps))
-    : 0;
-  perspective.setFrame(view, index, fs.length);
-  if (displayed) {
-    const format = (sec) =>
-      Number.isFinite(sec) ? sec.toFixed(1) + " s" : "—";
-    const timestamp = [format(time), format(duration)].join(" / ");
-    const frame = worldMode ? fs[index] : pelvisData?.frames[index];
-    let status = "";
-    if (!worldMode && frame?.occlusion_recovery === "out_of_view")
-      status = t(
-        "Subject out of view · estimated pose",
-        "人物出画 · 位姿为估计",
-      );
-    else if (!worldMode && frame?.occlusion_bridged)
-      status = t("Estimated pose", "位姿为估计");
-    timecode.textContent = status ? timestamp + "  ·  " + status : timestamp;
-  }
+  const index = syncTransport();
+  perspective.setFrame(view, index);
   if (top?.geometry?.points[index]) {
     const ctx = top.context;
     const { points, people } = top.geometry;
@@ -1656,17 +1888,26 @@ function draw(videoTime) {
   }
 }
 
-for (const event of ["timeupdate", "seeked", "loadedmetadata"])
+for (const event of [
+  "timeupdate",
+  "seeked",
+  "loadedmetadata",
+  "play",
+  "pause",
+  "ended",
+])
   player.addEventListener(event, draw);
 if (typeof player.requestVideoFrameCallback === "function") {
   let videoFrame = 0;
   function onVideoFrame(_, { mediaTime }) {
-    draw(mediaTime);
+    presentedTime = mediaTime;
+    draw();
     videoFrame = player.paused
       ? 0
       : player.requestVideoFrameCallback(onVideoFrame);
   }
   player.addEventListener("play", () => {
+    presentedTime = undefined;
     if (!videoFrame)
       videoFrame = player.requestVideoFrameCallback(onVideoFrame);
   });
@@ -1689,9 +1930,14 @@ curves.addEventListener("pointerdown", (event) => {
 const observer = new ResizeObserver(draw);
 observer.observe(plan);
 observer.observe(curves);
+curvePanel.addEventListener("toggle", () => {
+  if (curvePanel.open) draw();
+});
 document.addEventListener("keydown", (event) => {
   if (
-    !trajectory ||
+    !displayed ||
+    drawer.open ||
+    exportMenu.open ||
     event.defaultPrevented ||
     event.altKey ||
     event.ctrlKey ||
@@ -1701,18 +1947,11 @@ document.addEventListener("keydown", (event) => {
     )
   )
     return;
-  const png = !sequenceControls.hidden;
   if (event.code === "Space") {
     if (event.repeat) return;
-    if (png) {
-      toggleSequence();
-    } else if (player.paused) void player.play().catch(() => {});
-    else player.pause();
+    togglePlayback();
   } else if (["ArrowLeft", "ArrowRight"].includes(event.key)) {
-    const index = png
-      ? Number(sequenceSeek.value)
-      : Math.round(player.currentTime * trajectory.fps);
-    seekFrame(index + (event.key === "ArrowLeft" ? -1 : 1));
+    stepFrame(event.key === "ArrowLeft" ? -1 : 1);
   } else if (event.key.toLowerCase() === "r") perspective.reset();
   else return;
   event.preventDefault();
