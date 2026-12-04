@@ -4,13 +4,13 @@
 
 New jobs track the camera in a fixed ground frame from video or PNG sequences on a local CPU. The origin is the first supported camera projected onto the floor. Z points upward.
 
-## Fixed-ground tracking (0.9.13)
+## Fixed-ground tracking (0.9.14)
 
 Use automatic registration for square tiles, pavement directions or floor parallax verified against scene verticals. Ground distances in jobs submitted through the workbench use relative units. Unsupported frames carry null poses. The default JSON and Blender export use the same ground camera. Blender uses the longest contiguous supported span.
 
 **Track camera** generates both the fixed-ground JSON and the camera-in-pelvis JSON in one job. Download them under **Export**. Playback opens in the pelvis frame when the subject result is ready. A failed pelvis stage can be retried separately, and saved 0.9.0 jobs can add the pelvis result on request. It includes the pelvis in ground coordinates where metric support is available. Elsewhere the relative result uses a camera-space subject estimate. Existing jobs keep their original conventions. Playback and retries for saved 0.9.2 jobs use the pelvis frame.
 
-**Experiment history** shows one black line for eight tracking changes from the pelvis baseline through ground-assisted side-follow correction. Each point shows the change in local replay score from baseline on four fixed Blender clips. The score is `100/(ATE+0.001) + 10/(RotErr+0.001) + 10/(RPE+0.001) − ln(ms/frame)`. Geometric errors are clip means, RPE combines translation in cm and rotation in degrees per clip, and single-core time is frame-weighted. Each clip was timed once per stage. Select a point for its measurements and clip review.
+Open **Experiment history** to view the original black capability-score curve. Select or focus a point for its measurements and decision.
 
 ## Install
 
