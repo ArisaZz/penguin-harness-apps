@@ -651,14 +651,9 @@
 .camera-evolution {
   margin: 0;
   padding: 0.45rem 0 0.65rem;
-  --evo-score: #146b72;
-}
-.camera-evolution h3,
-.camera-evolution h4,
-.evo-detail p {
-  margin: 0;
 }
 .camera-evolution h3 {
+  margin: 0;
   font-size: 1.05rem;
 }
 .evo-original,
@@ -668,72 +663,6 @@
 }
 .evo-original {
   margin-block: 0.45rem 0.8rem;
-}
-.evo-stage-picker {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-top: 0.65rem;
-  font-size: 0.85rem;
-}
-.evo-stage-picker select {
-  width: auto;
-}
-.evo-detail small,
-.evo-method {
-  color: var(--camera-muted);
-}
-.evo-archive > summary {
-  width: fit-content;
-  cursor: pointer;
-}
-.evo-detail h4 {
-  font-size: 0.98rem;
-}
-.evo-detail {
-  display: grid;
-  gap: 0.32rem;
-  border-inline-start: 3px solid var(--evo-score);
-  margin-top: 1rem;
-  padding-inline: 0.85rem;
-  font-size: 0.87rem;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
-}
-.evo-summary {
-  color: var(--wb-fg);
-  font-variant-numeric: tabular-nums;
-}
-.evo-detail small {
-  margin-top: 0.2rem;
-}
-.evo-detail ul {
-  padding-inline-start: 1.2rem;
-  margin: 0.15rem 0 0;
-}
-.evo-detail strong {
-  font-variant-numeric: tabular-nums;
-}
-.evo-method {
-  margin-top: 1rem;
-  font-size: 0.8rem;
-  line-height: 1.5;
-}
-.evo-method summary {
-  cursor: pointer;
-  width: fit-content;
-}
-.evo-method p {
-  margin: 0.45rem 0;
-}
-.evo-method code {
-  overflow-wrap: anywhere;
-}
-.evo-method a {
-  display: block;
-  width: fit-content;
-  margin-top: 0.55rem;
-  color: var(--camera-accent);
 }
 .camera-coordinate-help {
   margin-block: 0.35rem 0.7rem;

@@ -211,11 +211,6 @@ try {
   await showHistory();
   await drawer.getByText("暂无任务。", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
-  await page.route(
-    "**/evolution-replay.json",
-    (route) => route.fulfill({ status: 503, body: "" }),
-    { times: 1 },
-  );
   await page.getByText("实验记录", { exact: true }).click();
   const experiments = page.locator(".camera-evolution");
   await experiments.getByRole("heading", { name: "五轮 CPU 实验" }).waitFor();
@@ -239,20 +234,18 @@ try {
         img.naturalWidth > 0 && img.getBoundingClientRect().right <= innerWidth,
     ),
   );
-  await experiments.getByText("九阶段优化记录", { exact: true }).click();
-  await experiments.getByRole("button", { name: "重试" }).click();
-  const stage = experiments.getByRole("combobox", { name: "优化阶段" });
-  await stage.selectOption("distant");
-  await experiments
-    .getByText("03-forest-crossing.mp4", { exact: true })
-    .waitFor();
-  await stage.selectOption("floor");
-  await experiments.getByText("1.12 m", { exact: true }).waitFor();
-  await experiments.getByText("回测与评分口径", { exact: true }).click();
+  assert.equal(await experiments.getByRole("img").count(), 1);
+  assert.equal(await experiments.locator("details, svg, select").count(), 0);
+  assert.doesNotMatch(
+    await experiments.textContent(),
+    /九阶段|优化阶段|回测与评分口径/,
+  );
   assert.ok(
-    await experiments
-      .getByRole("link", { name: "下载逐片回测数据" })
-      .isVisible(),
+    await page.evaluate(() =>
+      performance
+        .getEntriesByType("resource")
+        .every((r) => !r.name.includes("evolution-replay.json")),
+    ),
   );
   await page.setViewportSize({ width: 1180, height: 850 });
   await page.getByText("实验记录", { exact: true }).click();
