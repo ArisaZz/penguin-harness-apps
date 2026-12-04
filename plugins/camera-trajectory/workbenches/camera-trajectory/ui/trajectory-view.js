@@ -465,10 +465,6 @@ export function trajectoryView(seek) {
   ) {
     if (data !== trajectory) {
       data = trajectory;
-      alignment.parentElement.hidden = Boolean(data?.fixedGround);
-      distance.previousElementSibling.textContent = data?.fixedGround
-        ? t("Height above ground", "机位离地高度")
-        : t("Distance to pelvis", "与骨盆的距离");
       samples = pathSamples(data?.frames ?? []);
       const stride = Math.max(1, Math.ceil(samples.length / previewLimit));
       preview = samples.filter(
@@ -563,12 +559,7 @@ export function trajectoryView(seek) {
           : null;
       const range = delta && Math.hypot(...delta);
       const forward = frame && rotate(frame.quaternion, [0, 0, -1]);
-      distance.textContent =
-        data?.fixedGround && frame
-          ? frame.position[2].toFixed(2) + " " + data.lengthUnit
-          : range == null
-            ? "—"
-            : range.toFixed(2) + " m";
+      distance.textContent = range == null ? "—" : range.toFixed(2) + " m";
       direction.textContent = forward
         ? forward
             .map((v) => (Math.abs(v) < 0.005 ? "0.00" : v.toFixed(2)))

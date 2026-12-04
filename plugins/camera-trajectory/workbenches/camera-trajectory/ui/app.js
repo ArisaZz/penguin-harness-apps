@@ -246,20 +246,17 @@ const plan = node("canvas", { className: "camera-plot", hidden: true });
 const pathHeading = node("h2");
 const coordinateHelp = node("p", { className: "hint camera-coordinate-help" });
 const selectWorld = button(t("World", "世界系"), () => showCoordinates(true));
-const selectPelvis = button(exportModes.subject, async () => {
-  const id = displayed;
-  if (trajectory?.primary_output === "fixed_ground" && !pelvisData) {
-    try {
-      const secondary = await api("jobs/" + id + "/subject");
-      if (id !== displayed) return;
-      pelvisData = { frames: secondary.frames, jumps: [] };
-    } catch (error) {
-      message(error.message, true);
-      return;
-    }
-  }
-  showCoordinates(false);
-});
+const selectPelvis = button(exportModes.subject, () => showCoordinates(false));
+const coordinateSwitch = node(
+  "div",
+  {
+    role: "group",
+    "aria-label": t("Coordinate system", "坐标系"),
+    hidden: true,
+  },
+  selectWorld,
+  selectPelvis,
+);
 const cameraPathKey = node("span");
 const subjectPathKey = node("span");
 const worldPathKey = node(
@@ -287,13 +284,9 @@ const worldLegend = node(
 );
 function showCoordinates(world) {
   worldMode = world;
-  const fixed = trajectory?.primary_output === "fixed_ground";
-  pathHeading.textContent =
-    world && fixed
-      ? t("Camera path on fixed ground", "相机在固定地面上的轨迹")
-      : world
-        ? t("Camera path in the scene", "相机在场景中的轨迹")
-        : t("Camera path relative to the pelvis", "相机相对骨盆的轨迹");
+  pathHeading.textContent = world
+    ? t("Camera path in the scene", "相机在场景中的轨迹")
+    : t("Camera path relative to the pelvis", "相机相对骨盆的轨迹");
   selectWorld.setAttribute("aria-pressed", String(world));
   selectPelvis.setAttribute("aria-pressed", String(!world));
   worldLegend.hidden = !world || !worldData?.hasSubject;
@@ -323,44 +316,22 @@ function showCoordinates(world) {
       `累计路程比（机位 ÷ 人物）${ratio} · 首尾净位移 ${cameraNet.toFixed(2)}／${subjectNet?.toFixed(2) ?? "—"} ${lengthUnit}`,
     );
   }
-  subjectPathKey.hidden = world && fixed;
   pelvisLegend.hidden = world && !worldData?.hasSubject;
-  if (world && fixed && worldData)
-    worldTravel.textContent = t(
-      `Start to end · ${worldData.cameraNet.toFixed(2)} ${worldData.lengthUnit}`,
-      `首尾有效机位净位移 ${worldData.cameraNet.toFixed(2)} ${worldData.lengthUnit}`,
-    );
   coordinateHelp.textContent =
-    world && fixed
-      ? worldData
+    world && trajectory?.world?.frame0_anchor?.origin === "initial_camera"
+      ? t(
+          "Scene motion from the first supported camera position. Units are shown with the path.",
+          "场景机位 · 原点位于首个可跟踪的机位，距离单位见轨迹。",
+        )
+      : world
         ? t(
-            "The origin is the anchor camera projected onto the floor. Z points up.",
-            "原点是锚定帧相机中心在地面上的投影，Z 轴向上。",
+            "World: camera and subject move against the background.",
+            "世界系 · 以背景为参考，同时显示机位与人物运动。",
           )
         : t(
-            "No fixed floor could be registered. Provide a measured rectangle for this shot.",
-            "未能定位固定地面。可在新任务中标定首帧的地面矩形。",
-          )
-      : world &&
-          trajectory?.world?.frame0_anchor?.origin === "ground_contact_pair"
-        ? t(
-            "Fixed ground at the first verified standing contact. Distances use estimated body scale.",
-            "固定地面系 · 原点位于首次确认站稳时的双脚之间，米制距离由人体尺度估计。",
-          )
-        : world && trajectory?.world?.frame0_anchor?.origin === "initial_camera"
-          ? t(
-              "Scene motion from the first supported camera position. Units are shown with the path.",
-              "场景机位 · 原点位于首个可跟踪的机位，距离单位见轨迹。",
-            )
-          : world
-            ? t(
-                "World: camera and subject move against the background.",
-                "世界系 · 以背景为参考，同时显示机位与人物运动。",
-              )
-            : t(
-                "This view holds the pelvis fixed. When the subject turns, even a stationary camera can trace an arc here.",
-                "回放中人物骨盆固定。人物转身时，即使摄影机架在原地，图中的机位也会绕着人物移动。",
-              );
+            "This view holds the pelvis fixed. When the subject turns, even a stationary camera can trace an arc here.",
+            "回放中人物骨盆固定。人物转身时，即使摄影机架在原地，图中的机位也会绕着人物移动。",
+          );
   angleKey.textContent = world
     ? t("Camera elevation angle from start", "机位相对首帧的仰角")
     : t("Elevation relative to the pelvis", "相对骨盆仰角");
@@ -613,6 +584,51 @@ const sequenceCard = card(
   ),
 );
 
+const viewSwitch = node(
+  "div",
+  { className: "camera-view-switch" },
+  coordinateSwitch,
+  node(
+    "div",
+    { role: "group", "aria-label": t("Projection", "投影方式") },
+    show3d,
+    showTop,
+  ),
+);
+const playbackBody = node(
+  "div",
+  { className: "camera-panel-body" },
+  perspective.element,
+  plan,
+  coordinateHelp,
+  worldUnavailable,
+  worldPathKey,
+  worldTravel,
+  legend,
+  worldCheck.element,
+);
+const playbackNotice = node("p", {
+  className: "hint camera-coordinate-help",
+  role: "status",
+  hidden: true,
+});
+const curveKey = node(
+  "div",
+  { className: "camera-plot-key" },
+  angleKey,
+  distanceKey,
+);
+
+function setPlaybackNotice(text) {
+  if (playbackNotice.textContent !== text) playbackNotice.textContent = text;
+  playbackNotice.hidden = !text;
+  playbackBody.hidden =
+    viewSwitch.hidden =
+    curves.hidden =
+    curveKey.hidden =
+      Boolean(text);
+}
+
 document.body.append(
   node(
     "main",
@@ -663,7 +679,7 @@ document.body.append(
           ),
           previewNotice,
           curves,
-          node("div", { className: "camera-plot-key" }, angleKey, distanceKey),
+          curveKey,
         ),
       ),
       node(
@@ -673,35 +689,10 @@ document.body.append(
           "div",
           { className: "camera-panel-heading" },
           pathHeading,
-          node(
-            "div",
-            { className: "camera-view-switch" },
-            node(
-              "div",
-              { role: "group", "aria-label": t("Coordinate system", "坐标系") },
-              selectWorld,
-              selectPelvis,
-            ),
-            node(
-              "div",
-              { role: "group", "aria-label": t("Projection", "投影方式") },
-              show3d,
-              showTop,
-            ),
-          ),
+          viewSwitch,
         ),
-        node(
-          "div",
-          { className: "camera-panel-body" },
-          perspective.element,
-          plan,
-          coordinateHelp,
-          worldUnavailable,
-          worldPathKey,
-          worldTravel,
-          legend,
-          worldCheck.element,
-        ),
+        playbackNotice,
+        playbackBody,
       ),
       card(
         t("History", "历史任务"),
@@ -1226,7 +1217,8 @@ function render() {
     worldData = null;
     pelvisData = null;
     worldCheck.update(null);
-    selectWorld.hidden = selectPelvis.hidden = true;
+    coordinateSwitch.hidden = true;
+    setPlaybackNotice("");
     worldUnavailable.hidden = true;
     showCoordinates(false);
     loaded = null;
@@ -1284,49 +1276,78 @@ function render() {
     metricsRevision = metricsKey;
     displayMetrics(job);
   }
-  if (job?.variant === "fixed_ground")
-    selectPelvis.hidden = job.subjectExport !== "available";
   renderProgress(job);
+  const fixed =
+    job?.variant === "fixed_ground" ||
+    job?.summary?.primary_output === "fixed_ground";
+  if (fixed && job.subjectExport !== "available") {
+    if (job.status === "completed" && job.subjectExport !== "queued") {
+      setPlaybackNotice(
+        job.subjectExport === "failed"
+          ? t(
+              "Pelvis tracking failed. Retry under Checks and export.",
+              "骨盆轨迹未生成，可在「自检与导出」重试。",
+            )
+          : t(
+              "Add the pelvis trajectory under Checks and export to play this saved job.",
+              "在「自检与导出」补算骨盆轨迹后即可回放。",
+            ),
+      );
+    } else if (job.status === "failed" || job.status === "cancelled") {
+      setPlaybackNotice(
+        t(
+          "This job has no pelvis trajectory to play.",
+          "该任务暂无可回放的骨盆轨迹。",
+        ),
+      );
+    } else {
+      setPlaybackNotice(
+        t(
+          "Playback will open when the pelvis trajectory is ready.",
+          "骨盆轨迹生成后会自动显示。",
+        ),
+      );
+    }
+    return;
+  }
   if (job?.summary && loaded !== job.id) {
     loaded = job.id;
     const version = requestVersion;
-    api("jobs/" + job.id + "/trajectory")
+    if (fixed)
+      setPlaybackNotice(t("Loading pelvis trajectory…", "正在载入骨盆轨迹…"));
+    api("jobs/" + job.id + (fixed ? "/subject" : "/trajectory"))
       .then((result) => {
         if (version !== requestVersion) return;
         trajectory = result;
-        const fixed = result.primary_output === "fixed_ground";
-        pelvisData = fixed
-          ? null
-          : {
-              frames: result.frames,
-              jumps: result.world?.diagnostics?.root_jumps ?? [],
-            };
-        worldData = worldPreview(result);
-        worldCheck.update(result);
-        const latest = jobs.find((entry) => entry.id === job.id) ?? job;
-        selectPelvis.hidden =
-          latest.variant === "subject_relative" ||
-          (fixed && latest.subjectExport !== "available");
-        selectWorld.textContent = fixed
-          ? t("Fixed ground", "固定地面系")
-          : worldData?.standingGround
-            ? t("Standing ground", "站立地面系")
-            : t("World", "世界系");
-        selectWorld.hidden = !fixed && !worldData;
+        pelvisData = {
+          frames: result.frames,
+          jumps: result.world?.diagnostics?.root_jumps ?? [],
+        };
+        worldData = fixed ? null : worldPreview(result);
+        const legacyWorld = Boolean(worldData && !worldData.standingGround);
+        coordinateSwitch.hidden = !legacyWorld;
+        worldCheck.update(fixed || worldData?.standingGround ? null : result);
         worldUnavailable.hidden =
-          latest.variant === "subject_relative" || Boolean(worldData);
-        worldUnavailable.textContent = worldData
+          fixed || job.variant === "subject_relative" || Boolean(worldData);
+        worldUnavailable.textContent = worldUnavailable.hidden
           ? ""
           : unavailableWorld(result);
+        setPlaybackNotice("");
         showCoordinates(
-          fixed ||
-            (Boolean(worldData) &&
-              result.primary_output !== "subject_relative"),
+          legacyWorld && result.primary_output !== "subject_relative",
         );
-        displayMetrics(latest);
+        displayMetrics(jobs.find((entry) => entry.id === job.id) ?? job);
       })
       .catch(() => {
-        if (version === requestVersion) loaded = null;
+        if (version !== requestVersion) return;
+        loaded = null;
+        if (fixed)
+          setPlaybackNotice(
+            t(
+              "Could not load the pelvis trajectory. Retrying…",
+              "骨盆轨迹载入失败，正在重试…",
+            ),
+          );
       });
   }
 }
@@ -1619,13 +1640,7 @@ function draw(videoTime) {
     const timestamp = [format(time), format(duration)].join(" / ");
     const frame = worldMode ? fs[index] : pelvisData?.frames[index];
     let status = "";
-    if (
-      worldMode &&
-      trajectory?.primary_output === "fixed_ground" &&
-      frame?.observation === "missing"
-    )
-      status = t("Ground pose unavailable", "地面位姿缺测");
-    else if (!worldMode && frame?.occlusion_recovery === "out_of_view")
+    if (!worldMode && frame?.occlusion_recovery === "out_of_view")
       status = t(
         "Subject out of view · estimated pose",
         "人物出画 · 位姿为估计",
@@ -1707,7 +1722,6 @@ if (typeof player.requestVideoFrameCallback === "function") {
       draw();
     });
 }
-selectWorld.hidden = true;
 showCoordinates(false);
 curves.addEventListener("pointerdown", (event) => {
   if (!trajectory) return;

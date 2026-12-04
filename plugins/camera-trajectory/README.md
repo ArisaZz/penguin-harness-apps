@@ -4,11 +4,11 @@
 
 New jobs track the camera in a fixed ground frame from video or calibrated PNGs on a local CPU. The origin is the first supported camera projected onto the floor. Z points upward.
 
-## Fixed-ground tracking (0.9.3)
+## Fixed-ground tracking (0.9.4)
 
 Use automatic registration for square tiles, pavement directions or floor parallax verified against scene verticals. Enter a known square tile size or mark a rectangle on the first frame and enter its two measured side lengths for metric scale. Without a measurement, distances use relative units. Unsupported frames carry null poses. The default JSON and Blender export use the same ground camera. Blender uses the longest contiguous supported span.
 
-**Track camera** generates both the fixed-ground JSON and the camera-in-pelvis JSON in one job. Download them under **Checks and export**. Ground playback is available during pelvis tracking. A failed pelvis stage can be retried separately, and saved 0.9.0 jobs can add the pelvis result on request. It includes the pelvis in ground coordinates where metric support is available. Elsewhere the relative result uses a camera-space subject estimate. Existing jobs keep their original conventions. Playback and retries for saved 0.9.2 jobs use the pelvis frame.
+**Track camera** generates both the fixed-ground JSON and the camera-in-pelvis JSON in one job. Download them under **Checks and export**. Playback opens in the pelvis frame when the subject result is ready. A failed pelvis stage can be retried separately, and saved 0.9.0 jobs can add the pelvis result on request. It includes the pelvis in ground coordinates where metric support is available. Elsewhere the relative result uses a camera-space subject estimate. Existing jobs keep their original conventions. Playback and retries for saved 0.9.2 jobs use the pelvis frame.
 
 ## Install
 
@@ -39,7 +39,7 @@ In the separately generated camera-in-pelvis JSON, each frame contains the camer
 
 ## Review and export
 
-Select a job under **History**. Use the world view for saved background-referenced poses and the subject-relative view for poses in the moving pelvis frame. Relative-scale world coordinates use the units recorded by the job. Space plays or pauses, arrow keys step frames, and R resets the view.
+Select a job under **History**. For fixed-ground jobs, the 3D view, top view and curves show the camera in the moving pelvis frame. Space plays or pauses, arrow keys step frames, and R resets the view.
 
 Download the trajectory JSON and the Blender script together, or build a world-space or subject-relative `.blend` in the workbench. Blender export uses `PENGUIN_CAMERA_BLENDER` or the server's Blender executable. The exporter supports Blender 4.2 LTS, 4.5 LTS and 5.3. JSON and script downloads are also available on hosts without Blender.
 

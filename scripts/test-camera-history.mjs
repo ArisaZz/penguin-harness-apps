@@ -287,6 +287,68 @@ try {
       assert.ok((await blend.body()).length > 0);
     }
   }
+  // Ground-only history can receive a pelvis result while the user keeps the job open.
+  const fixedId = "00000000-0000-4000-8000-000000000004";
+  const fixedDir = join(storage, "jobs", fixedId);
+  await mkdir(join(fixedDir, "images"), { recursive: true });
+  for (const name of ["00000.png", "00001.png"])
+    await writeFile(join(fixedDir, "images", name), png);
+  const fixedJob = {
+    ...job,
+    id: fixedId,
+    name: "Saved floor",
+    variant: "fixed_ground",
+    summary: { ...job.summary, primary_output: "fixed_ground" },
+    subjectExport: "absent",
+  };
+  await writeFile(join(fixedDir, "job.json"), JSON.stringify(fixedJob));
+  const floorRequests = [];
+  const recordFloorRequests = (req) => {
+    if (
+      req.url().includes(fixedId) &&
+      /\/(subject|trajectory)$/.test(req.url())
+    )
+      floorRequests.push(req.url().split("/").pop());
+  };
+  page.on("request", recordFloorRequests);
+  await page.locator(`[data-job-id="${fixedId}"]`).click();
+  await page.getByText("在「自检与导出」补算骨盆轨迹后即可回放。").waitFor();
+  assert.ok(await page.getByRole("group", { name: "坐标系" }).isHidden());
+  assert.ok(await page.locator("canvas.camera-3d").isHidden());
+  assert.deepEqual(floorRequests, []);
+  await writeFile(
+    join(fixedDir, "subject-trajectory.json"),
+    JSON.stringify({
+      frames,
+      fps: 25,
+      primary_output: "subject_relative",
+    }),
+  );
+  await writeFile(
+    join(fixedDir, "job.json"),
+    JSON.stringify({ ...fixedJob, subjectExport: "available" }),
+  );
+  await page.getByRole("heading", { name: "相机相对骨盆的轨迹" }).waitFor();
+  await page
+    .locator(".camera-3d-distance")
+    .filter({ hasText: "3.16 m" })
+    .waitFor();
+  await page.getByRole("button", { name: "俯视图", exact: true }).click();
+  assert.ok(await page.getByLabel("相机轨迹俯视图").isVisible());
+  await page.getByRole("button", { name: "3D 视图", exact: true }).click();
+  assert.ok(await page.locator(".camera-world-check").isHidden());
+  assert.ok(
+    await page
+      .getByRole("button", { name: "固定地面系", exact: true })
+      .isHidden(),
+  );
+  assert.deepEqual(floorRequests, ["subject"]);
+  page.off("request", recordFloorRequests);
+  await page.locator(`[data-job-id="${id}"]`).click();
+  assert.equal(
+    (await context.request.delete(origin + "/api/jobs/" + fixedId)).status(),
+    200,
+  );
   if (process.env.CAMERA_TEST_SEQUENCE) {
     const sequence = process.env.CAMERA_TEST_SEQUENCE;
     const images = join(sequence, "images");
@@ -430,6 +492,14 @@ try {
       await client.get(await relative.evaluate((a) => a.href))
     ).json();
     assert.equal(subject.diagnostics.variant, "anatomical");
+    await page.getByRole("heading", { name: "相机相对骨盆的轨迹" }).waitFor();
+    const distance =
+      Math.hypot(...subject.frames[0].position).toFixed(2) + " m";
+    await page
+      .locator(".camera-3d-distance")
+      .filter({ hasText: distance })
+      .waitFor();
+    assert.ok(await page.getByRole("group", { name: "坐标系" }).isHidden());
     assert.ok(
       subject.frames.every(
         (frame) =>
