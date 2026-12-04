@@ -289,7 +289,7 @@ export function evolutionPanel() {
   const body = node(
     "div",
     { className: "evolution-content" },
-    hintText(t("Loading optimization history…", "正在读取优化记录…")),
+    hintText(t("Loading evolution history…", "正在读取进化记录…")),
   );
   const panel = node("section", { className: "camera-evolution" }, body);
   void fetch("./evolution.json")
@@ -336,8 +336,8 @@ export function evolutionPanel() {
     })
     .catch(() => {
       body.textContent = t(
-        "Could not load optimization history.",
-        "无法读取优化记录。",
+        "Could not load evolution history.",
+        "无法读取进化记录。",
       );
     });
   return panel;

@@ -38,7 +38,7 @@ const history = JSON.parse(
 const chartEnd = history.timeline.findIndex(
   (row) => row.kind === "round" && row.round === 37,
 );
-if (chartEnd < 0) throw new Error("Experiment history is missing round 37");
+if (chartEnd < 0) throw new Error("Evolution history is missing round 37");
 await writeFile(
   new URL("workbenches/camera-trajectory/ui/evolution.json", camera),
   JSON.stringify({

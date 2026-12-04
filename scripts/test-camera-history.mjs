@@ -348,7 +348,7 @@ try {
   await showHistory();
   await drawer.getByText("暂无任务。", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
-  await page.getByText("实验记录", { exact: true }).click();
+  await page.getByText("进化记录", { exact: true }).click();
   const experiments = page.locator(".camera-evolution");
   const chart = experiments.getByRole("group", { name: "各轮综合能力分" });
   await chart.waitFor();
@@ -412,7 +412,7 @@ try {
     ),
   );
   await page.setViewportSize({ width: 1180, height: 850 });
-  await page.getByText("实验记录", { exact: true }).click();
+  await page.getByText("进化记录", { exact: true }).click();
   for (const [method, route, status, error] of [
     ["POST", "jobs", 410, "solver_removed"],
     ["POST", "sequences", 400, "invalid_sequence"],

@@ -785,7 +785,7 @@ const playback = node(
 const experiments = node(
   "details",
   { className: "camera-disclosure" },
-  node("summary", {}, t("Experiment history", "实验记录")),
+  node("summary", {}, t("Evolution history", "进化记录")),
 );
 experiments.addEventListener("toggle", () => {
   if (experiments.open && experiments.childElementCount === 1)
