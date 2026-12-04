@@ -1,5 +1,5 @@
 /** Install the shared desk sources beside each standalone workbench before it is packed. */
-import { copyFile, cp, mkdir, rm } from "node:fs/promises";
+import { copyFile, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 
 const shared = new URL("./", import.meta.url);
 const deskApps = [
@@ -21,8 +21,21 @@ for (const slug of deskApps) {
 }
 
 const camera = new URL("../../plugins/camera-trajectory/", shared);
+const history = JSON.parse(
+  await readFile(new URL("docs/evolution.json", camera), "utf8"),
+);
+const chartEnd = history.timeline.findIndex(
+  (row) => row.kind === "round" && row.round === 37,
+);
+if (chartEnd < 0) throw new Error("Experiment history is missing round 37");
+await writeFile(
+  new URL("workbenches/camera-trajectory/ui/evolution.json", camera),
+  JSON.stringify({
+    ...history,
+    timeline: history.timeline.slice(0, chartEnd + 1),
+  }),
+);
 for (const file of [
-  "evolution.json",
   "pelvis-trials.json",
   "pelvis-convergence.svg",
   "pelvis-heading.json",

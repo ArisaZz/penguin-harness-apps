@@ -218,7 +218,11 @@ try {
   const history = JSON.parse(
     await readFile(join(source, "../../docs/evolution.json"), "utf8"),
   );
-  const points = history.timeline.filter((row) => row.kind !== "product");
+  const points = history.timeline
+    .filter((row) => row.kind !== "product")
+    .slice(0, 39);
+  assert.equal(points.at(-1).round, 37);
+  assert.equal(points.at(-1).split, "holdout-v9");
   const line = chart.locator("polyline");
   assert.equal(await line.count(), 1);
   assert.equal(
@@ -233,14 +237,20 @@ try {
   );
   assert.equal(
     await chart.locator(".evolution-milestone").count(),
-    history.timeline.length - points.length,
+    history.timeline
+      .slice(0, history.timeline.indexOf(points.at(-1)) + 1)
+      .filter((row) => row.kind === "product").length,
+  );
+  assert.equal(
+    await chart.locator(".evolution-split").last().textContent(),
+    "holdout-v9",
   );
   await chart.locator("[data-score]").last().focus();
+  const lastDetail = await experiments.getByRole("status").innerText();
   assert.ok(
-    (await experiments.getByRole("status").innerText()).includes(
-      "综合能力分 " + points.at(-1).total.toFixed(2),
-    ),
+    lastDetail.includes("综合能力分 " + points.at(-1).total.toFixed(2)),
   );
+  assert.ok(lastDetail.includes("v9 自动视频"));
   await page.setViewportSize({ width: 375, height: 850 });
   const scroll = experiments.locator(".evolution-scroll");
   assert.ok(
