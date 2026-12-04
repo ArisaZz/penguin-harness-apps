@@ -1,23 +1,13 @@
 {
   "coordinate_system": "blender_z_up_camera_to_subject_root_quaternion_wxyz",
-  "core": [
-    "pelvis-tilt",
-    "chest-bend",
-    "orbit",
-    "turn"
-  ],
+  "core": ["pelvis-tilt", "chest-bend", "orbit", "turn"],
   "rounds": [
     {
       "round": 1,
       "parent": "single",
       "candidate": "mirror",
       "selected": "single",
-      "clips": [
-        "pelvis-tilt",
-        "chest-bend",
-        "orbit",
-        "turn"
-      ],
+      "clips": ["pelvis-tilt", "chest-bend", "orbit", "turn"],
       "hypothesis": "Reflection voting may resolve left/right landmark swaps during rotation.",
       "averages": {
         "single": {
