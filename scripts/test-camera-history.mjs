@@ -210,25 +210,93 @@ try {
   await showHistory();
   await drawer.getByText("暂无任务。", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
+  await page.route(
+    "**/evolution-replay.json",
+    (route) => route.fulfill({ status: 503, body: "" }),
+    { times: 1 },
+  );
   await page.getByText("实验记录", { exact: true }).click();
   const experiments = page.locator(".camera-evolution");
   await experiments
     .getByRole("heading", { name: "轨迹反求优化历程" })
     .waitFor();
-  const steps = experiments.locator(".evolution-timeline details");
-  assert.equal(await steps.count(), 9);
-  assert.ok(
-    await steps.first().getByText("91.7°", { exact: true }).isVisible(),
+  await experiments.getByRole("button", { name: "重试" }).click();
+  const scoreChart = experiments.getByRole("group", { name: "综合得分" });
+  await scoreChart.waitFor();
+  const plots = experiments.locator(".evo-card svg");
+  assert.equal(await plots.count(), 2);
+  for (const plot of await plots.all()) {
+    assert.equal(await plot.getByRole("button").count(), 10);
+    assert.equal(
+      (await plot.locator("polyline").getAttribute("points")).split(" ").length,
+      10,
+    );
+  }
+  const result = await context.request.get(
+    origin + "/ui/evolution-replay.json",
   );
-  const forest = steps.filter({ hasText: "03-forest-crossing.mp4" });
-  await forest.locator("summary").click();
-  await forest.getByText("91.87°", { exact: true }).waitFor();
-  await forest.getByText("0.76°", { exact: true }).waitFor();
-  assert.ok(await steps.first().getByText("91.7°", { exact: true }).isHidden());
-  await steps.last().locator("summary").focus();
+  assert.ok(result.ok());
+  const report = await result.json();
+  const clips = Object.keys(report.clips);
+  assert.equal(clips.length, 4);
+  const frameCount = clips.reduce((n, key) => n + report.clips[key].frames, 0);
+  assert.equal(frameCount, 550);
+  for (const [id, stage] of Object.entries(report.stages)) {
+    const values = clips.map((key) => stage.clips[key]);
+    const mean = (fn) =>
+      values.reduce((n, clip) => n + fn(clip), 0) / clips.length;
+    const ms = values.reduce((n, clip) => n + clip.elapsed_ms, 0) / frameCount;
+    const expected =
+      100 / (mean((c) => c.ate_cm) + 0.001) +
+      10 / (mean((c) => c.rotation_deg) + 0.001) +
+      10 /
+        (mean((c) => Math.hypot(c.rpe_translation_cm, c.rpe_rotation_deg)) +
+          0.001) -
+      Math.log(ms);
+    await scoreChart.locator('[data-stage="' + id + '"]').click();
+    assert.deepEqual(
+      await experiments.locator(".evo-heading strong").allTextContents(),
+      [expected.toFixed(2), ms.toFixed(2) + " ms"],
+    );
+  }
+  const forest = scoreChart.locator('[data-stage="distant"]');
+  await forest.focus();
   await page.keyboard.press("Enter");
-  await steps.last().getByText("真值", { exact: true }).waitFor();
-  await steps.last().getByText("1.12 m", { exact: true }).waitFor();
+  const detail = experiments.locator(".evo-detail");
+  await detail.getByText("03-forest-crossing.mp4", { exact: true }).waitFor();
+  await detail.getByText("91.87°", { exact: true }).waitFor();
+  await detail.getByText("0.76°", { exact: true }).waitFor();
+  assert.equal(
+    await experiments
+      .locator('[data-stage="distant"][aria-pressed="true"]')
+      .count(),
+    2,
+  );
+  assert.equal(await experiments.locator(".evo-limit").count(), 1);
+  const metric = experiments.getByRole("combobox", { name: "对照指标" });
+  await metric.selectOption("rotation_deg");
+  const rotations = experiments.getByRole("group", { name: "旋转误差" });
+  await rotations.waitFor();
+  assert.equal(await experiments.locator(".evo-limit").count(), 0);
+  assert.equal(
+    await rotations
+      .locator('[data-stage="distant"]')
+      .getAttribute("aria-pressed"),
+    "true",
+  );
+  await page.setViewportSize({ width: 375, height: 850 });
+  await rotations.locator('[data-stage="floor"]').click();
+  await detail.getByText("1.12 m", { exact: true }).waitFor();
+  assert.ok(
+    await experiments.evaluate(
+      (el) =>
+        el.getBoundingClientRect().right <= innerWidth &&
+        document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await scoreChart.locator('[data-stage="baseline"]').click();
+  await detail.getByRole("heading", { name: "初始骨盆系求解" }).waitFor();
+  await page.setViewportSize({ width: 1180, height: 850 });
   assert.ok(
     !/五轮 CPU|留出集对比|\b\d+\.\d+\.\d+\b/.test(
       await experiments.textContent(),

@@ -6,8 +6,25 @@ const truthEstimate = [t("Ground truth", "真值"), t("Estimate", "估计值")];
 // Entries follow the project changes in chronological order. Each pair comes
 // from a single review window or evaluation set and shares its own unit.
 const stages = [
+  {
+    id: "baseline",
+    short: t("Start", "基线"),
+    title: t("Initial pelvis-relative solver", "初始骨盆系求解"),
+    footage: t("Before the crossing and parkour fixes", "横穿与跑酷片修复之前"),
+    problem: t(
+      "Could the early solver follow a person across the frame?",
+      "最初的求解器能否跟上横穿画面的人？",
+    ),
+    change: t(
+      "Run the archived pelvis solver on the four reference clips to establish the comparison point.",
+      "取当时的骨盆求解器，用四段带真值的合成片测出比较起点。",
+    ),
+    measures: [],
+  },
   // camera-test-large-motion/修复验证-0.7.5 and 修复验证-0.7.6, paired clip plots.
   {
+    id: "crossing",
+    short: t("Cross", "横穿"),
     title: t("Track the hips across the image", "横穿时跟住髋部"),
     footage: "01-skate-crossing.mp4 · 04-street-parkour.mp4",
     problem: t(
@@ -41,6 +58,8 @@ const stages = [
   },
   // camera-test-large-motion/修复验证-0.7.7/05-ice-turn_修复前后.png.
   {
+    id: "ice",
+    short: t("Turn", "转身"),
     title: t("Remove the jump during the ice turn", "校正滑冰转身时的瞬间跳转"),
     footage: "05-ice-turn.mp4",
     problem: t(
@@ -65,6 +84,8 @@ const stages = [
   },
   // camera-test-occlusion/修复验证-0.7.8 and 修复验证-0.7.9, paired clip plots.
   {
+    id: "occlusion",
+    short: t("Hide", "遮挡"),
     title: t(
       "Reconnect the track through occlusion and re-entry",
       "遮挡和出画后接回人物",
@@ -92,6 +113,8 @@ const stages = [
   },
   // camera-runs/码头转头修复-0.7.10/04_lalaland_pier_修复前后.png.
   {
+    id: "head",
+    short: t("Head", "转头"),
     title: t("Separate a head turn from a pelvis turn", "区分转头与骨盆转动"),
     footage: "04_lalaland_pier.mp4",
     problem: t(
@@ -125,6 +148,8 @@ const stages = [
   },
   // camera-runs/heading-model-20261202/验证报告.md, final independent confirmation.
   {
+    id: "heading",
+    short: t("Facing", "方位"),
     title: t("Retrain the pelvis heading model", "重训骨盆方位模型"),
     footage: t(
       "14 independent Blender clips · 2,050 frames",
@@ -135,8 +160,8 @@ const stages = [
       "头可以独立转动，而只看髋和脚，在下半身出画时又容易认反正面和背面。",
     ),
     change: t(
-      "Add independently animated heads to the training set and combine head, hip and foot features. Keep the earlier recovery method during prolonged occlusion. Freeze the candidate before checking the final 14 clips.",
-      "训练时增加头部独立转动的场景，融合头、髋和脚的特征，持续遮挡时沿用原有恢复方法。定下模型后，再用 14 段独立片与真值逐片对照。",
+      "Add independently animated heads to the training data. On the selection set the lower-body-only readout had 38.32° error, versus 11.03° using head, hips and feet. Adopt the combined readout and keep the earlier recovery method during prolonged occlusion. Freeze the candidate before checking the final 14 clips.",
+      "训练时增加头部独立转动的场景。选型集上，只看下半身的方位误差为 38.32°，同时看头、髋和脚为 11.03°，因此采用三者融合，持续遮挡时沿用原有恢复方法。定下模型后，再用 14 段独立片与真值逐片对照。",
     ),
     measures: [
       [
@@ -158,6 +183,8 @@ const stages = [
   },
   // The remaining measurements come from docs/standing-ground.zh.md, in experiment order.
   {
+    id: "fusion",
+    short: t("Fuse", "辅助"),
     title: t("Use the floor to help locate the pelvis", "用地面辅助骨盆定位"),
     footage: t(
       "Calibrated synthetic dolly · 125 frames",
@@ -168,8 +195,8 @@ const stages = [
       "人和镜头同时运动时，只靠人体观测很难稳定估计两者之间的距离。",
     ),
     change: t(
-      "Use background motion to align observations. Where the floor has metric scale, use foot contact to locate the body and recheck the torso. On the same dolly shot, background-only alignment scored 158.62 cm.",
-      "先用背景转动对齐各帧。地面具备米制尺度时，再用脚底落点定位人体并复核躯干。同一推轨片仅用背景辅助时，对齐位置误差为 158.62 cm。",
+      "Use background motion to align observations. Where the floor has metric scale, use foot contact to locate the body and recheck the torso. A candidate that only corrected observed frames caused jumps at predicted frames and was discarded.",
+      "先用背景转动对齐各帧。地面具备米制尺度时，再用脚底落点定位人体并复核躯干。试过只修正直接观测帧，结果在预测帧交界处跳动，因此淘汰了这条分支。",
     ),
     measures: [
       [
@@ -184,6 +211,8 @@ const stages = [
     ],
   },
   {
+    id: "distant",
+    short: t("Far", "远景"),
     title: t(
       "Stabilize heading when the subject is distant",
       "远景中分别判断位置和朝向",
@@ -210,6 +239,8 @@ const stages = [
     ],
   },
   {
+    id: "follow",
+    short: t("Follow", "跟拍"),
     title: t(
       "Correct the pelvis projection in a side-follow shot",
       "校正侧向跟拍的片尾漂移",
@@ -236,6 +267,8 @@ const stages = [
     ],
   },
   {
+    id: "floor",
+    short: t("Floor", "地面"),
     title: t(
       "Solve in the fixed scene and review relative to the pelvis",
       "固定地面求解，按骨盆回放",
@@ -267,27 +300,335 @@ const stages = [
   },
 ];
 
-function comparison([title, first, second, unit], labels) {
-  const largest = Math.max(Number(first), Number(second));
-  return node(
-    "figure",
-    { className: "evolution-comparison" },
-    node("figcaption", {}, title),
-    [first, second].map((value, i) => {
-      const bar = node("i", { ariaHidden: "true" });
-      bar.style.width = (largest ? (Number(value) / largest) * 100 : 0) + "%";
-      return node(
-        "div",
-        { className: "evolution-reading" },
-        node("span", {}, labels[i]),
-        node("span", { className: "evolution-track", ariaHidden: "true" }, bar),
-        node("strong", {}, value + unit),
-      );
+const metrics = {
+  latency: [t("CPU time per frame", "CPU 单帧耗时"), " ms"],
+  ate_cm: [t("Position error (ATE)", "位置误差（ATE）"), " cm"],
+  rotation_deg: [t("Rotation error", "旋转误差"), "°"],
+  rpe_translation_cm: [
+    t("Frame-to-frame translation error", "相邻帧位移误差"),
+    " cm",
+  ],
+  rpe_rotation_deg: [t("Frame-to-frame rotation error", "相邻帧旋转误差"), "°"],
+};
+const scoreTitle = t("Overall score", "综合得分");
+const replayURL = new URL("./evolution-replay.json", import.meta.url);
+
+function stageScores(report) {
+  const cases = Object.keys(report.clips);
+  const frames = cases.reduce(
+    (total, key) => total + report.clips[key].frames,
+    0,
+  );
+  return stages.map(({ id }) => {
+    const clips = cases.map((key) => report.stages[id].clips[key]);
+    const mean = (fn) =>
+      clips.reduce((sum, clip) => sum + fn(clip), 0) / clips.length;
+    const values = {};
+    for (const key of Object.keys(metrics)) {
+      if (key !== "latency") values[key] = mean((clip) => clip[key]);
+    }
+    values.latency =
+      clips.reduce((sum, clip) => sum + clip.elapsed_ms, 0) / frames;
+    const rpe = mean((clip) =>
+      Math.hypot(clip.rpe_translation_cm, clip.rpe_rotation_deg),
+    );
+    values.score =
+      100 / (values.ate_cm + 0.001) +
+      10 / (values.rotation_deg + 0.001) +
+      10 / (rpe + 0.001) -
+      Math.log(values.latency);
+    return values;
+  });
+}
+
+function svg(tag, attrs, content) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
+  if (content !== undefined) el.textContent = content;
+  return el;
+}
+
+function lineChart(rows, key, onSelect) {
+  const [label, unit] = key === "score" ? [scoreTitle, ""] : metrics[key];
+  const chart = svg("svg", {
+    viewBox: "0 0 453 174",
+    role: "group",
+    "aria-label": label,
+  });
+  const values = rows.map((row) => row[key]);
+  const domain = key === "latency" ? [...values, 20] : values;
+  const lowest = Math.min(...domain),
+    highest = Math.max(...domain);
+  const rough = (highest - lowest || Math.max(1, Math.abs(highest) * 0.1)) / 4;
+  const power = 10 ** Math.floor(Math.log10(rough));
+  const step =
+    [1, 2, 2.5, 5, 10].find((value) => value * power >= rough) * power;
+  let floor = Math.floor(lowest / step) * step;
+  const ceil = Math.ceil(highest / step) * step;
+  if (ceil === floor) floor -= step;
+  const x = (i) => 40 + (392 * i) / (values.length - 1);
+  const y = (value) => 140 - (124 * (value - floor)) / (ceil - floor);
+  for (let i = 0; i <= Math.round((ceil - floor) / step); i++) {
+    const value = floor + i * step;
+    chart.append(
+      svg("line", {
+        x1: 37,
+        x2: 434,
+        y1: y(value),
+        y2: y(value),
+        class: "evo-grid",
+      }),
+      svg(
+        "text",
+        { x: 32, y: y(value) + 4, "text-anchor": "end" },
+        String(Number(value.toFixed(3))),
+      ),
+    );
+  }
+  if (key === "latency")
+    chart.append(
+      svg("line", {
+        x1: 37,
+        x2: 434,
+        y1: y(20),
+        y2: y(20),
+        class: "evo-limit",
+      }),
+    );
+  chart.append(
+    svg("polyline", {
+      points: values.map((v, i) => x(i) + "," + y(v)).join(" "),
+      class: "evo-series",
     }),
+  );
+  stages.forEach((stage, i) => {
+    chart.append(
+      svg("text", { x: x(i), y: 164, "text-anchor": "middle" }, stage.short),
+    );
+    const name = stage.title + " · " + values[i].toFixed(2) + unit;
+    const target = svg("g", {
+      tabindex: 0,
+      role: "button",
+      "aria-label": name,
+      "data-stage": stage.id,
+      class: "evo-point",
+    });
+    target.append(
+      svg("title", {}, name),
+      svg("circle", { cx: x(i), cy: y(values[i]), r: 14, class: "evo-hit" }),
+      svg("circle", { cx: x(i), cy: y(values[i]), r: 4, class: "evo-dot" }),
+    );
+    target.addEventListener("click", () => onSelect(i));
+    target.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        onSelect(i);
+      }
+    });
+    chart.append(target);
+  });
+  return chart;
+}
+
+function evidence(stage, rows, index) {
+  const reading = (key) => {
+    const previous = index ? rows[index - 1][key].toFixed(2) + " → " : "";
+    return previous + rows[index][key].toFixed(2) + metrics[key][1];
+  };
+  const labels = stage.labels || beforeAfter;
+  return node(
+    "div",
+    { className: "evo-detail" },
+    node(
+      "h4",
+      {},
+      index
+        ? t("Stage " + index, "第 " + index + " 阶段") + " · " + stage.title
+        : stage.title,
+    ),
+    node(
+      "p",
+      { className: "evo-summary" },
+      t("Four-clip replay", "四片统一回测") +
+        " · ATE " +
+        reading("ate_cm") +
+        " · " +
+        t("Rotation error ", "旋转误差 ") +
+        reading("rotation_deg"),
+    ),
+    node(
+      "small",
+      {},
+      index
+        ? (stage.footage.endsWith(".mp4")
+            ? t("Real footage · estimated motion", "实拍复核 · 轨迹估计值")
+            : t("Blender ground-truth check", "Blender 真值复核")) + " · "
+        : "",
+      node("span", {}, stage.footage),
+    ),
+    node("p", {}, stage.problem),
+    node("p", {}, stage.change),
+    stage.measures.length
+      ? node(
+          "ul",
+          {},
+          stage.measures.map(([label, a, b, unit]) =>
+            node(
+              "li",
+              {},
+              label,
+              " · ",
+              labels[0] + " ",
+              node("strong", {}, a + unit),
+              " → ",
+              labels[1] + " ",
+              node("strong", {}, b + unit),
+            ),
+          ),
+        )
+      : null,
   );
 }
 
+function charts(report) {
+  const rows = stageScores(report);
+  let current = stages.length - 1;
+  const selector = node(
+    "select",
+    { ariaLabel: t("Comparison metric", "对照指标") },
+    Object.entries(metrics).map(([key, [label]]) =>
+      node("option", { value: key }, label),
+    ),
+  );
+  const scoreDelta = node("span");
+  const scoreValue = node("strong"),
+    metricValue = node("strong");
+  const reference = node(
+    "span",
+    { className: "evo-reference" },
+    t("20 ms limit", "20 ms 耗时上限"),
+  );
+  const detail = node("div", { ariaLive: "polite" });
+  const scores = lineChart(rows, "score", selectStage);
+  const comparison = node("div", { className: "evo-plot" });
+  const card = (header, value, caption, plot) =>
+    node(
+      "div",
+      { className: "evo-card" },
+      node("div", { className: "evo-heading" }, header, value),
+      node("div", { className: "evo-caption" }, caption),
+      plot,
+    );
+  const grid = node(
+    "div",
+    { className: "evo-charts" },
+    card(
+      node("h4", {}, scoreTitle),
+      scoreValue,
+      [node("span", {}, t("Higher is better", "得分越高越好")), scoreDelta],
+      scores,
+    ),
+    card(
+      selector,
+      metricValue,
+      [node("span", {}, t("Lower is better", "数值越低越好")), reference],
+      comparison,
+    ),
+  );
+
+  function selectStage(index) {
+    current = index;
+    const stage = stages[index],
+      values = rows[index];
+    for (const point of grid.querySelectorAll(".evo-point"))
+      point.setAttribute(
+        "aria-pressed",
+        String(point.dataset.stage === stage.id),
+      );
+    scoreValue.textContent = values.score.toFixed(2);
+    const delta = index ? values.score - rows[index - 1].score : 0;
+    scoreDelta.textContent = index
+      ? stage.short +
+        " · " +
+        t("vs previous ", "较上一阶段 ") +
+        (delta > 0 ? "+" : "") +
+        delta.toFixed(2)
+      : stage.short;
+    metricValue.textContent =
+      values[selector.value].toFixed(2) + metrics[selector.value][1];
+    detail.replaceChildren(evidence(stage, rows, index));
+  }
+  function setMetric() {
+    comparison.replaceChildren(lineChart(rows, selector.value, selectStage));
+    reference.hidden = selector.value !== "latency";
+    selectStage(current);
+  }
+  selector.onchange = setMetric;
+  setMetric();
+  return [grid, detail];
+}
+
 export function evolutionPanel() {
+  const content = node("div");
+  const method = node(
+    "details",
+    { className: "evo-method" },
+    node("summary", {}, t("How these scores were measured", "回测与评分口径")),
+    node(
+      "p",
+      {},
+      t(
+        "Every snapshot received the same PNGs and intrinsics for a static crossing, dolly, occlusion and turn. All four were scored against the Blender camera-in-pelvis poses. The official acceptance set contains 20 private clips.",
+        "横穿、推轨、遮挡、转身四段合成片各长 5–6 秒，均为 25 fps，共 550 帧。各阶段使用相同的 PNG 序列和内参，按相机相对骨盆的 Blender 真值评分。需求文档的正式验收使用另外 20 段隐藏片。",
+      ),
+    ),
+    node(
+      "p",
+      {},
+      t(
+        "ATE uses SE(3) alignment. Each clip contributes equally to ATE, rotation error and RPE. The local RPE index combines translation in units of 1 cm and rotation in units of 1° by the Euclidean norm per clip. Time is the total for all four sequences divided by their frame count, on one offline CPU core, including solver startup and JSON output. Each clip was timed once per stage, so small score changes can reflect timing noise.",
+        "ATE 按 SE(3) 刚体对齐。位置误差、旋转误差和 RPE 均按片等权平均。本地 RPE 指数以 1 cm 和 1° 为单位，将每片的相邻帧位移和旋转误差分别平方，相加后开方。耗时按四片总用时除以总帧数，使用单核离线 CPU，计入求解器启动和写出 JSON。每个阶段每片计时一次，微小分差会受耗时波动影响。",
+      ),
+    ),
+    node(
+      "p",
+      {},
+      t(
+        "Local scoring weights follow the project. Scores can be negative when the time penalty exceeds the accuracy terms. The dashed line marks the document’s target of under 20 ms per frame.",
+        "按项目既有权重计算本地综合分，耗时扣分大于精度项之和时，综合分为负。耗时图的虚线标出文档要求的每帧 20 ms 界限，目标是低于这条线。",
+      ),
+    ),
+    node(
+      "code",
+      {},
+      "100/(ATE + ε) + 10/(RotErr + ε) + 10/(RPE + ε) − ln(ms/frame), ε = 0.001",
+    ),
+    node(
+      "a",
+      { href: replayURL.href, download: "evolution-replay.json" },
+      t("Download per-clip measurements", "下载逐片回测数据"),
+    ),
+  );
+  async function load() {
+    content.replaceChildren(
+      node("p", {}, t("Loading measurements…", "正在读取回测数据…")),
+    );
+    try {
+      const response = await fetch(replayURL);
+      if (!response.ok) throw new Error("Replay unavailable");
+      content.replaceChildren(...charts(await response.json()), method);
+    } catch {
+      content.replaceChildren(
+        node(
+          "p",
+          {},
+          t("Could not load the experiment data.", "未能读取实验数据。"),
+        ),
+        node("button", { type: "button", onclick: load }, t("Retry", "重试")),
+      );
+    }
+  }
+  load();
   return node(
     "section",
     { className: "camera-evolution" },
@@ -296,73 +637,10 @@ export function evolutionPanel() {
       "p",
       { className: "evolution-intro" },
       t(
-        "Real-shot comparisons show changes in the estimated trajectory. Synthetic comparisons use Blender ground truth.",
-        "实拍片对照的是同一段画面在修改前后的轨迹输出。合成片可与 Blender 的三维真值对照。",
+        "Four fixed Blender clips across nine optimization stages. Select a point to inspect the change and the footage that prompted it.",
+        "用同一组 Blender 真值片回测基线和九个优化阶段。点选折线上的节点，可查看当时发现的问题、改法和专项验证结果。",
       ),
     ),
-    node(
-      "ol",
-      { className: "evolution-timeline" },
-      stages.map((stage, i) => {
-        const labels = stage.labels ?? beforeAfter;
-        const [metric, first, second, unit] = stage.measures[0];
-        return node(
-          "li",
-          {},
-          node(
-            "details",
-            { name: "tracking-milestone", open: i === 0 },
-            node(
-              "summary",
-              {},
-              node(
-                "span",
-                { className: "evolution-number", ariaHidden: "true" },
-                String(i + 1),
-              ),
-              node(
-                "span",
-                {},
-                node("strong", {}, stage.title),
-                node("small", {}, stage.footage),
-              ),
-              node(
-                "span",
-                { className: "evolution-preview" },
-                node("small", {}, metric),
-                stage.labels
-                  ? labels[0] +
-                      " " +
-                      first +
-                      unit +
-                      " / " +
-                      labels[1] +
-                      " " +
-                      second +
-                      unit
-                  : first + unit + " → " + second + unit,
-              ),
-            ),
-            node(
-              "div",
-              { className: "evolution-evidence" },
-              node(
-                "dl",
-                {},
-                node("dt", {}, t("What we observed", "发现的问题")),
-                node("dd", {}, stage.problem),
-                node("dt", {}, t("What changed", "怎样优化")),
-                node("dd", {}, stage.change),
-              ),
-              node(
-                "div",
-                { className: "evolution-measures" },
-                stage.measures.map((m) => comparison(m, labels)),
-              ),
-            ),
-          ),
-        );
-      }),
-    ),
+    content,
   );
 }
