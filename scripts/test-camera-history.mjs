@@ -187,6 +187,7 @@ try {
       intrinsics,
       world_status: "observable",
       world_unit: "relative",
+      subject_coverage: 0.75,
     },
   };
   const historyButton = page.getByRole("button", {
@@ -496,8 +497,15 @@ try {
     }
   }
   await page.setViewportSize({ width: 1280, height: 850 });
-  await page.getByText("轨迹曲线", { exact: true }).click();
-  const plot = page.getByLabel("随时间变化的仰角和距离");
+  const resultPanel = page.locator(".camera-result");
+  const resultToggle = resultPanel.getByText("轨迹曲线与求解详情", {
+    exact: true,
+  });
+  await resultToggle.click();
+  const plot = resultPanel.getByLabel("随时间变化的仰角和距离");
+  await resultPanel.getByText("75%", { exact: true }).waitFor();
+  assert.ok(await resultPanel.locator(".camera-3d-help").isHidden());
+  assert.equal(await page.locator(".camera-inspection > details").count(), 2);
   await plot.click({ position: { x: 8, y: 12 } });
   await page.locator('.camera-frame[data-frame="0"]').waitFor();
   await page
@@ -509,7 +517,8 @@ try {
     .locator(".camera-3d-distance")
     .filter({ hasText: "3.20 m" })
     .waitFor();
-  await page.getByText("轨迹曲线", { exact: true }).click();
+  await resultToggle.click();
+  assert.ok(await plot.isHidden());
   await showExports();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -552,7 +561,11 @@ try {
     id: fixedId,
     name: "Saved floor",
     variant: "fixed_ground",
-    summary: { ...job.summary, primary_output: "fixed_ground" },
+    summary: {
+      ...job.summary,
+      primary_output: "fixed_ground",
+      pose_coverage: 0,
+    },
     subjectExport: "absent",
   };
   await writeFile(join(fixedDir, "job.json"), JSON.stringify(fixedJob));
@@ -570,6 +583,10 @@ try {
   assert.ok(await page.getByRole("group", { name: "坐标系" }).isHidden());
   assert.ok(await page.locator("canvas.camera-3d").isHidden());
   assert.deepEqual(floorRequests, []);
+  await resultToggle.click();
+  assert.ok(await plot.isHidden());
+  assert.ok(await resultPanel.getByText("0%", { exact: true }).isVisible());
+  await resultToggle.click();
   await writeFile(
     join(fixedDir, "subject-trajectory.json"),
     JSON.stringify({
@@ -887,12 +904,13 @@ try {
     if (data.frames.length > 10)
       await page.getByRole("button", { name: "暂停", exact: true }).click();
     assert.ok(await videoPlayer.isHidden());
-    await page.getByText("求解详情", { exact: true }).click();
-    await page
+    await resultToggle.click();
+    await plot.waitFor();
+    await resultPanel
       .getByText(
         data.world.status === "observable"
-          ? "地面已定位，距离采用相对单位。 内参为估计值。"
-          : "地面未能定位。 内参为估计值。",
+          ? "地面已定位（相对单位） · 估计内参"
+          : "地面未定位 · 估计内参",
         { exact: true },
       )
       .waitFor();

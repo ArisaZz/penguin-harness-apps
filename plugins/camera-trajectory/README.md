@@ -4,7 +4,7 @@
 
 New jobs track the camera in a fixed ground frame from video or PNG sequences on a local CPU. The origin is the first supported camera projected onto the floor. Z points upward.
 
-## Fixed-ground tracking (0.9.17)
+## Fixed-ground tracking (0.9.18)
 
 Use automatic registration for square tiles, pavement directions or floor parallax verified against scene verticals. Ground distances in jobs submitted through the workbench use relative units. Unsupported frames carry null poses. The default JSON and Blender export use the same ground camera. Blender uses the longest contiguous supported span.
 
@@ -43,7 +43,7 @@ In the separately generated camera-in-pelvis JSON, each frame contains the camer
 
 ## Review and export
 
-Open **Task history** and select a job. Source footage and the trajectory share one playback timeline. On narrow screens, switch between them at the same frame. For fixed-ground jobs, the 3D view, top view and curves show the camera in the moving pelvis frame. Space plays or pauses, arrow keys step frames, and R resets the view.
+Open **Task history** and select a job. Source footage and the trajectory share one playback timeline. On narrow screens, switch between them at the same frame. Open **Trajectory curves and solver details** to see elevation, distance and solver metrics together. Click the curve to seek. For fixed-ground jobs, the 3D view, top view and curves show the camera in the moving pelvis frame. Space plays or pauses, arrow keys step frames, and R resets the view.
 
 Download the trajectory JSON and the Blender script together, or build a world-space or subject-relative `.blend` in the workbench. Blender export uses `PENGUIN_CAMERA_BLENDER` or the server's Blender executable. The exporter supports Blender 4.2 LTS, 4.5 LTS and 5.3. JSON and script downloads are also available on hosts without Blender.
 

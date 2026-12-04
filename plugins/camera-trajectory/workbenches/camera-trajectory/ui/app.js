@@ -347,21 +347,14 @@ function showCoordinates(world) {
     );
   }
   pelvisLegend.hidden = world && !worldData?.hasSubject;
-  coordinateHelp.textContent =
-    world && trajectory?.world?.frame0_anchor?.origin === "initial_camera"
-      ? t(
-          "Scene motion from the first supported camera position. Units are shown with the path.",
-          "场景机位 · 原点位于首个可跟踪的机位，距离单位见轨迹。",
-        )
-      : world
-        ? t(
-            "World: camera and subject move against the background.",
-            "世界系 · 以背景为参考，同时显示机位与人物运动。",
-          )
-        : t(
-            "This view holds the pelvis fixed. When the subject turns, even a stationary camera can trace an arc here.",
-            "回放中人物骨盆固定。人物转身时，即使摄影机架在原地，图中的机位也会绕着人物移动。",
-          );
+  coordinateHelp.textContent = world
+    ? trajectory?.world?.frame0_anchor?.origin === "initial_camera"
+      ? t("Origin: first tracked camera position", "原点为首个可跟踪机位")
+      : t("Scene reference", "以场景为参考")
+    : t(
+        "The pelvis is the reference for position and angle.",
+        "距离和仰角以骨盆为参考。",
+      );
   angleKey.textContent = world
     ? t("Camera elevation angle from start", "机位相对首帧的仰角")
     : t("Elevation relative to the pelvis", "相对骨盆仰角");
@@ -400,6 +393,10 @@ const legend = node(
     ),
     worldLegend,
   ),
+  coordinateHelp,
+  worldPathKey,
+  worldTravel,
+  perspective.help,
 );
 show3d.setAttribute("aria-pressed", "true");
 showTop.setAttribute("aria-pressed", "false");
@@ -622,26 +619,21 @@ const curveKey = node(
   distanceKey,
 );
 
-const curvePanel = node(
+const curvePlot = node("div", { hidden: true }, curveKey, curves);
+const resultPanel = node(
   "details",
-  { className: "camera-disclosure" },
-  node("summary", {}, t("Trajectory curves", "轨迹曲线")),
-  curveKey,
-  curves,
-);
-const detailsPanel = node(
-  "details",
-  { className: "camera-disclosure" },
-  node("summary", {}, t("Solver details", "求解详情")),
+  { className: "camera-disclosure camera-result", hidden: true },
+  node(
+    "summary",
+    {},
+    t("Trajectory curves and solver details", "轨迹曲线与求解详情"),
+  ),
+  curvePlot,
   metrics,
   quality,
   worldUnavailable,
-  worldPathKey,
-  worldTravel,
   worldCheck.element,
-  coordinateHelp,
   legend,
-  perspective.help,
 );
 const sourcePanel = node(
   "section",
@@ -687,7 +679,8 @@ function setPlaybackNotice(text) {
   if (playbackNotice.textContent !== text) playbackNotice.textContent = text;
   playbackNotice.hidden = !text;
   playbackBody.hidden = viewSwitch.hidden = Boolean(text);
-  curvePanel.hidden = perspective.details.hidden = Boolean(text) || !trajectory;
+  curvePlot.hidden = perspective.details.hidden = Boolean(text) || !trajectory;
+  legend.hidden = curvePlot.hidden || perspective.element.hidden;
 }
 const newTask = button(
   t("New task", "新建任务"),
@@ -819,13 +812,7 @@ document.body.append(
     caption,
     progressPanel,
     playback,
-    node(
-      "div",
-      { className: "camera-inspection" },
-      curvePanel,
-      detailsPanel,
-      experiments,
-    ),
+    node("div", { className: "camera-inspection" }, resultPanel, experiments),
   ),
   drawer,
 );
@@ -1200,7 +1187,6 @@ function displayMetrics(job) {
   metrics.replaceChildren();
   actions.replaceChildren();
   recovery.replaceChildren();
-  quality.removeAttribute("title");
   if (!summary) {
     actions.append(
       hint(
@@ -1228,170 +1214,113 @@ function displayMetrics(job) {
         }),
       );
     }
-    quality.textContent = t(
-      "Select a completed job to see its checks.",
-      "选择已完成的历史任务查看自检指标。",
-    );
+    quality.textContent = "";
     return;
   }
-  const percent = (n) =>
-    Number.isFinite(n) ? (100 * n).toFixed(0) + "%" : "—";
-  const format = (n, amount, unit) =>
-    Number.isFinite(n) ? n.toFixed(amount) + " " + unit : "—";
   const fixed = job.variant === "fixed_ground";
-  for (const [label, value] of [
+  const { lens, pelvis_scene_fusion: fusion } = summary;
+  const values = [
     [
       fixed
-        ? t("Ground tracking CPU per frame", "地面求解每帧 CPU")
-        : t("CPU per frame", "单帧 CPU"),
-      format(summary.latency_ms, 2, "ms"),
+        ? t("Ground pose coverage", "地面位姿覆盖率")
+        : t("Subject coverage", "主体观测覆盖率"),
+      fixed ? summary.pose_coverage : summary.subject_coverage,
+      "%",
     ],
-    ...(Number.isFinite(summary.input_to_output_ms)
-      ? [
-          [
-            fixed
-              ? t("PNG to ground JSON per frame", "PNG 到地面 JSON 每帧耗时")
-              : t("PNG to JSON per frame", "PNG 到 JSON 每帧耗时"),
-            format(summary.input_to_output_ms, 2, "ms"),
-          ],
-        ]
-      : []),
     [
-      t("Background residual", "背景模型残差"),
-      format(summary.background_residual_px, 2, "px"),
+      fixed
+        ? t("Ground CPU / frame", "地面求解 CPU / 帧")
+        : t("CPU / frame", "CPU / 帧"),
+      summary.latency_ms,
+      "ms",
+      2,
     ],
-    ...(job.variant === "fixed_ground"
-      ? [
-          [
-            t("Ground pose coverage", "地面位姿覆盖"),
-            percent(summary.pose_coverage),
-          ],
-        ]
-      : [
-          [
-            t("Subject coverage", "主体观测覆盖"),
-            percent(summary.subject_coverage),
-          ],
-        ]),
-    ...(summary.pelvis_scene_fusion
-      ? [
-          [
-            t("Background rotation support", "背景转向参与帧数"),
-            `${summary.pelvis_scene_fusion.background_frames} / ${summary.frames}`,
-          ],
-          [
-            t("Floor-guided pelvis localization", "地面辅助骨盆定位帧数"),
-            `${summary.pelvis_scene_fusion.ground_depth_frames} / ${summary.frames}`,
-          ],
-        ]
-      : []),
+    [
+      fixed
+        ? t("PNG → ground JSON / frame", "PNG → 地面 JSON / 帧")
+        : t("PNG → JSON / frame", "PNG → JSON / 帧"),
+      summary.input_to_output_ms,
+      "ms",
+      2,
+    ],
+    [
+      t("Background residual", "背景残差"),
+      summary.background_residual_px,
+      "px",
+      2,
+    ],
     [
       t("Rotation jitter", "旋转高频能量"),
-      format(summary.rotation_high_frequency_deg2, 3, "°²"),
+      summary.rotation_high_frequency_deg2,
+      "°²",
+      3,
     ],
-  ])
+    [
+      t("Equivalent focal length", "等效焦距"),
+      lens?.focal_mm_equivalent,
+      "mm",
+      1,
+    ],
+  ];
+  if (lens && lens.source !== "supplied-focal")
+    values.push([t("Focal confidence", "焦距可信度"), lens.confidence, "%"]);
+  for (const [label, value, unit, digits] of values) {
+    if (!Number.isFinite(value)) continue;
+    const text =
+      unit === "%"
+        ? Math.round(value * 100) + "%"
+        : value.toFixed(digits) + " " + unit;
     metrics.append(
-      node("div", {}, node("dt", {}, label), node("dd", {}, value)),
+      node("div", {}, node("dt", {}, label), node("dd", {}, text)),
     );
-  quality.textContent = summary.intrinsics.estimated
-    ? t(
-        "Estimated intrinsics · Metric scale uses the subject height.",
-        "内参为估计值，米制尺度来自输入身高。",
-      )
-    : t(
-        "Calibrated intrinsics · Metric scale uses the subject height.",
-        "使用标定内参，米制尺度来自输入身高。",
-      );
-  if (summary.scale_source === "fixed_anthropometric_prior")
-    quality.textContent = summary.intrinsics.estimated
-      ? t(
-          "Assumed 60° field of view · Distances are approximate.",
-          "长边视角按 60° 估算，机位距离为近似值。",
-        )
-      : t(
-          "Calibrated intrinsics · Scale uses a fixed body-size prior.",
-          "使用标定内参，米制尺度来自固定人体尺寸先验。",
-        );
-  if (summary.lens) {
-    const lens = summary.lens;
-    const supplied = lens.source === "supplied-focal";
-    for (const [label, value] of [
-      [
-        t("Equivalent focal length", "等效焦距"),
-        format(lens.focal_mm_equivalent, 1, "mm"),
-      ],
-      ...(supplied
-        ? []
-        : [
-            [
-              t("Focal estimate confidence", "焦距估计可信度"),
-              percent(lens.confidence),
-            ],
-          ]),
-    ])
-      metrics.append(
-        node("div", {}, node("dt", {}, label), node("dd", {}, value)),
-      );
-    const descriptions = {
-      "ground-vanishing-points": t(
-        "Ground vanishing points agreed across sampled frames.",
-        "抽样帧的地面消失点支持该焦距。",
-      ),
-      "square-tile-grid": t(
-        "Repeated square floor tiles support this focal length.",
-        "抽样帧里重复的方形地砖支持该焦距。",
-      ),
-      "tile-lattice": t(
-        "A common floor lattice explains several square tiles across sampled views.",
-        "抽样帧里多个方格符合共享的透视地面网格。",
-      ),
-      "proxy-focal-prior": t(
-        "A focal prior agreed across views and the rendered subject was verified.",
-        "抽样帧的焦距先验一致，且已确认程序化人体。",
-      ),
-      "default-35mm": t(
-        "Ground evidence was insufficient. Using the 35 mm default.",
-        "地面证据不足，使用默认 35 mm。",
-      ),
-      "supplied-focal": t(
-        "The supplied equivalent focal length was used.",
-        "已使用输入的等效焦距。",
-      ),
-    };
-    quality.textContent =
-      descriptions[lens.source] ?? descriptions["default-35mm"];
-    quality.textContent += lens.principal_point_estimated
-      ? t(
-          ` Principal point: ${lens.principal_x_px.toFixed(1)}, ${lens.principal_y_px.toFixed(1)} px.`,
-          ` 主点估计为 ${lens.principal_x_px.toFixed(1)}、${lens.principal_y_px.toFixed(1)} px。`,
-        )
-      : t(" The principal point uses the image center.", " 主点取画面中心。");
-    if (supplied) quality.removeAttribute("title");
-    else
-      quality.title = t(
-        "Confidence reflects support across sampled frames for this estimate.",
-        "可信度表示抽样帧对这次焦距估计的支持程度。",
-      );
-  } else quality.removeAttribute("title");
-  if (fixed) {
-    const texts =
-      summary.world_status !== "observable"
-        ? t("Floor registration unavailable.", "地面未能定位。")
-        : summary.world_unit === "m"
-          ? t(
-              "Scale comes from the supplied ground measurement.",
-              "米制尺度来自输入的地面尺寸。",
-            )
-          : t(
-              "The floor is registered in relative units.",
-              "地面已定位，距离采用相对单位。",
-            );
-    quality.textContent =
-      texts +
-      (summary.intrinsics.estimated
-        ? t(" Intrinsics are estimated.", " 内参为估计值。")
-        : "");
   }
+  if (fusion) {
+    for (const [label, frames] of [
+      [
+        t("Background turn support", "背景转向支持帧"),
+        fusion.background_frames,
+      ],
+      [
+        t("Floor-assisted pelvis", "地面辅助定位帧"),
+        fusion.ground_depth_frames,
+      ],
+    ]) {
+      if (Number.isFinite(frames))
+        metrics.append(
+          node(
+            "div",
+            {},
+            node("dt", {}, label),
+            node("dd", {}, frames + " / " + summary.frames),
+          ),
+        );
+    }
+  }
+  metrics.hidden = !metrics.childElementCount;
+  let scale;
+  if (fixed) {
+    if (summary.world_status === "observable")
+      scale =
+        summary.world_unit === "m"
+          ? t("Floor registered (m)", "地面已定位（米）")
+          : t("Floor registered (relative units)", "地面已定位（相对单位）");
+    else if (summary.world_status === "unobservable")
+      scale = t("Floor untracked", "地面未定位");
+  } else if (summary.world_unit === "relative") {
+    scale = t("Scene in relative units", "场景使用相对单位");
+  } else {
+    scale =
+      summary.scale_source === "fixed_anthropometric_prior"
+        ? t("Body-size scale estimate", "人体尺度估算")
+        : t("Height-based scale", "身高定标");
+  }
+  const intrinsics =
+    summary.intrinsics &&
+    (summary.intrinsics.estimated
+      ? t("Estimated intrinsics", "估计内参")
+      : t("Calibrated intrinsics", "标定内参"));
+  quality.textContent = [scale, intrinsics].filter(Boolean).join(" · ");
+  quality.hidden = !quality.textContent;
   const subjectExports = node("div", { className: "camera-export-group" });
   const sceneExports = node("div", { className: "camera-export-group" });
   const primaryGroup = fixed ? sceneExports : subjectExports;
@@ -1586,7 +1515,7 @@ function render() {
   sequenceControls.hidden = !job;
   playback.hidden = !job;
   caption.hidden = !job && !status.classList.contains("error");
-  detailsPanel.hidden = !job?.summary;
+  resultPanel.hidden = !job?.summary;
   empty.hidden = !!job && (!nativeFailed || sequence);
   if (!empty.hidden)
     empty.textContent = t(
@@ -1618,7 +1547,6 @@ function render() {
     displayMetrics(job);
   }
   renderProgress(job);
-  if (!job) curvePanel.hidden = true;
   status.dataset.ready = String(
     job?.status === "completed" && !status.classList.contains("error"),
   );
@@ -2061,7 +1989,7 @@ function draw() {
   const view = worldMode ? worldData : pelvisData;
   const top = plan.hidden ? null : plot(plan, view, drawPlan);
   const side =
-    curvePanel.open && !curvePanel.hidden
+    resultPanel.open && !resultPanel.hidden && !curvePlot.hidden
       ? plot(curves, view, drawCurves)
       : null;
   const fs = trajectory?.frames ?? [];
@@ -2161,8 +2089,8 @@ curves.addEventListener("pointerdown", (event) => {
 const observer = new ResizeObserver(draw);
 observer.observe(plan);
 observer.observe(curves);
-curvePanel.addEventListener("toggle", () => {
-  if (curvePanel.open) draw();
+resultPanel.addEventListener("toggle", () => {
+  if (resultPanel.open) draw();
 });
 document.addEventListener("keydown", (event) => {
   if (

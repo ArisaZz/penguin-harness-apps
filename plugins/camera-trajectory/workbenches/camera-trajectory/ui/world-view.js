@@ -158,25 +158,9 @@ const percent = (value) =>
   value == null ? "—" : (100 * value).toFixed(0) + "%";
 
 export function unavailableWorld(data) {
-  const world = data.world;
-  if (!world)
-    return t(
-      "This saved job contains only subject-relative poses.",
-      "这份历史任务仅保存了相对人物的位姿。",
-    );
-  const d = world.diagnostics;
-  const reasons =
-    world.reason_codes ??
-    d.warnings.filter((key) => key !== "estimated_intrinsics");
-  const evidence = t(
-    `Weak-texture area ${percent(d.weak_texture_fraction)}, usable ground coverage ${percent(d.ground_coverage)}, median static features ${fixed(d.static_feature_count_p50, 0)} per interval.`,
-    `低纹理面积 ${percent(d.weak_texture_fraction)}，地面约束覆盖 ${percent(d.ground_coverage)}，每区间静态点中位数 ${fixed(d.static_feature_count_p50, 0)}。`,
-  );
-  return [
-    t("World motion is unobservable.", "世界系不可解。"),
-    ...reasons.map((key) => warnings[key]).filter(Boolean),
-    evidence,
-  ].join(" ");
+  return data.world
+    ? t("Scene trajectory unavailable", "场景轨迹不可解")
+    : t("Pelvis-relative poses only", "仅有骨盆相对位姿");
 }
 
 export function worldDiagnostics(seek) {
@@ -185,23 +169,29 @@ export function worldDiagnostics(seek) {
     hidden: true,
   });
   const title = node("strong");
-  const summary = node("p");
+  const summary = node("summary");
   const notices = node("ul");
   const values = node("dl");
   const markers = node("div", { className: "camera-jumps" });
-  element.append(title, summary, notices, values, markers);
+  const diagnostics = node("details", {}, summary, notices, values);
+  element.append(diagnostics, markers);
 
   function update(data) {
     const d = data?.world?.diagnostics;
     element.hidden = !d;
     if (!d) return;
-    title.textContent = confidence[d.confidence] ?? "—";
+    title.textContent = confidence[d.confidence] ?? "";
     title.dataset.confidence = d.confidence;
-    summary.textContent = states[d.camera_state] ?? "";
+    summary.replaceChildren(
+      t("Scene diagnostics", "场景诊断"),
+      title.textContent ? " · " : "",
+      title,
+      states[d.camera_state] ? " · " + states[d.camera_state] : "",
+    );
     notices.replaceChildren(
-      ...[...new Set([...d.warnings, ...(data.world.reason_codes ?? [])])].map(
-        (key) => node("li", {}, warnings[key] ?? key),
-      ),
+      ...[
+        ...new Set([...(d.warnings ?? []), ...(data.world.reason_codes ?? [])]),
+      ].map((key) => node("li", {}, warnings[key] ?? key)),
     );
     notices.hidden = !notices.children.length;
     if (typeof d.ground_registered === "boolean") {
@@ -233,7 +223,7 @@ export function worldDiagnostics(seek) {
       markers.replaceChildren();
       return;
     }
-    const distribution = d.feature_band_counts;
+    const distribution = d.feature_band_counts ?? {};
     const total = distribution.upper + distribution.middle + distribution.lower;
     const models = d.model_counts;
     const intervals = models
@@ -305,7 +295,7 @@ export function worldDiagnostics(seek) {
         ],
         [
           t("Background residual P50/P90", "背景残差 P50/P90"),
-          `${fixed(d.background_reprojection_px.p50)} / ${fixed(d.background_reprojection_px.p90)} px`,
+          `${fixed(d.background_reprojection_px?.p50)} / ${fixed(d.background_reprojection_px?.p90)} px`,
         ],
         [
           t("High freq. motion · world / pelvis", "位移高频 · 世界／骨盆"),
@@ -334,19 +324,10 @@ export function worldDiagnostics(seek) {
     markers.replaceChildren(
       ...(jumps.length
         ? [
-            node("span", {}, t("Jumps · zero-based frame", "跳变 · 从 0 编号")),
+            node("span", {}, t("Jump frames (from 0)", "跳变帧（从 0 编号）")),
             ...jumps,
           ]
-        : [
-            node(
-              "span",
-              {},
-              t(
-                "No jumps detected in the available paths",
-                "可用轨迹未检出跳变",
-              ),
-            ),
-          ]),
+        : []),
     );
   }
   return { element, update };
