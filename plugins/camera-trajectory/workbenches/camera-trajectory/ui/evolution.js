@@ -348,62 +348,124 @@ function svg(tag, attrs, content) {
   return el;
 }
 
+// Geometry and stroke styles follow the archived five-round pelvis-convergence.svg.
+function marker(x, y, series) {
+  const attrs = { class: "evo-marker " + series };
+  return series === "previous"
+    ? svg("circle", { ...attrs, cx: x, cy: y, r: 3 })
+    : svg("rect", { ...attrs, x: x - 3, y: y - 3, width: 6, height: 6 });
+}
+
 function lineChart(rows, key, onSelect) {
-  const [label, unit] = key === "score" ? [scoreTitle, ""] : metrics[key];
-  const chart = svg("svg", {
-    viewBox: "0 0 453 174",
+  const isScore = key === "score";
+  const [label, unit] = isScore ? [scoreTitle, ""] : metrics[key];
+  const chart = svg("g", {
     role: "group",
     "aria-label": label,
+    class: "evo-axes",
   });
+  const left = isScore ? 43 : 365,
+    right = isScore ? 321 : 645;
+  const top = 21,
+    bottom = 214.4;
   const values = rows.map((row) => row[key]);
   const domain = key === "latency" ? [...values, 20] : values;
-  const lowest = Math.min(...domain),
-    highest = Math.max(...domain);
-  const rough = (highest - lowest || Math.max(1, Math.abs(highest) * 0.1)) / 4;
-  const power = 10 ** Math.floor(Math.log10(rough));
-  const step =
-    [1, 2, 2.5, 5, 10].find((value) => value * power >= rough) * power;
-  let floor = Math.floor(lowest / step) * step;
-  const ceil = Math.ceil(highest / step) * step;
-  if (ceil === floor) floor -= step;
-  const x = (i) => 40 + (392 * i) / (values.length - 1);
-  const y = (value) => 140 - (124 * (value - floor)) / (ceil - floor);
-  for (let i = 0; i <= Math.round((ceil - floor) / step); i++) {
-    const value = floor + i * step;
+  const lo = Math.min(...domain),
+    hi = Math.max(...domain);
+  const span = hi - lo || Math.max(1, Math.abs(hi) * 0.1);
+  const min = lo - span * 0.05;
+  // Leave space for the two legend entries inside the left plot.
+  const max = hi + span * (isScore ? 0.25 : 0.05);
+  const rawStep = (max - min) / 8;
+  const power = 10 ** Math.floor(Math.log10(rawStep));
+  const step = [1, 2, 2.5, 5, 10].find((n) => n * power >= rawStep) * power;
+  const x = (i) =>
+    left + ((i / (rows.length - 1) + 0.05) / 1.1) * (right - left);
+  const y = (n) => bottom - ((n - min) / (max - min)) * (bottom - top);
+  for (let i = Math.ceil(min / step); i <= Math.floor(max / step); i++) {
+    const value = i * step;
+    const cy = y(value);
     chart.append(
+      svg("line", { x1: left, x2: right, y1: cy, y2: cy, class: "evo-grid" }),
       svg("line", {
-        x1: 37,
-        x2: 434,
-        y1: y(value),
-        y2: y(value),
-        class: "evo-grid",
+        x1: left - 3.5,
+        x2: left,
+        y1: cy,
+        y2: cy,
+        class: "evo-tick",
       }),
       svg(
         "text",
-        { x: 32, y: y(value) + 4, "text-anchor": "end" },
-        String(Number(value.toFixed(3))),
+        { x: left - 7, y: cy + 3.5, "text-anchor": "end" },
+        String(Number(value.toFixed(3))).replace("-", "−"),
       ),
     );
   }
+  chart.append(
+    svg("rect", {
+      x: left,
+      y: top,
+      width: right - left,
+      height: bottom - top,
+      class: "evo-frame",
+    }),
+  );
+  const axisX = isScore ? 9 : 335,
+    midY = (top + bottom) / 2;
+  chart.append(
+    svg(
+      "text",
+      {
+        transform: "translate(" + axisX + " " + midY + ") rotate(-90)",
+        "text-anchor": "middle",
+      },
+      unit ? label + " (" + unit.trim() + ")" : label,
+    ),
+    svg(
+      "text",
+      { x: (left + right) / 2, y: 244, "text-anchor": "middle" },
+      t("Stage", "阶段"),
+    ),
+  );
   if (key === "latency")
     chart.append(
       svg("line", {
-        x1: 37,
-        x2: 434,
+        x1: left,
+        x2: right,
         y1: y(20),
         y2: y(20),
         class: "evo-limit",
       }),
     );
-  chart.append(
-    svg("polyline", {
-      points: values.map((v, i) => x(i) + "," + y(v)).join(" "),
-      class: "evo-series",
-    }),
-  );
-  stages.forEach((stage, i) => {
+
+  for (const series of ["previous", "current"]) {
+    const offset = series === "previous" ? 1 : 0;
+    const points = values
+      .slice(0, values.length - offset)
+      .map((v, i) => [x(i + offset), y(v)]);
     chart.append(
-      svg("text", { x: x(i), y: 164, "text-anchor": "middle" }, stage.short),
+      svg("polyline", {
+        points: points.map((p) => p.join(",")).join(" "),
+        class: "evo-series " + series,
+      }),
+      ...points.map(([cx, cy]) => marker(cx, cy, series)),
+    );
+  }
+  stages.forEach((stage, i) => {
+    const cx = x(i);
+    chart.append(
+      svg("line", {
+        x1: cx,
+        x2: cx,
+        y1: bottom,
+        y2: bottom + 3.5,
+        class: "evo-tick",
+      }),
+      svg(
+        "text",
+        { x: cx, y: bottom + 14.6, "text-anchor": "middle" },
+        String(i),
+      ),
     );
     const name = stage.title + " · " + values[i].toFixed(2) + unit;
     const target = svg("g", {
@@ -413,10 +475,17 @@ function lineChart(rows, key, onSelect) {
       "data-stage": stage.id,
       class: "evo-point",
     });
+    const hitWidth = x(1) - x(0);
     target.append(
       svg("title", {}, name),
-      svg("circle", { cx: x(i), cy: y(values[i]), r: 14, class: "evo-hit" }),
-      svg("circle", { cx: x(i), cy: y(values[i]), r: 4, class: "evo-dot" }),
+      svg("rect", {
+        x: cx - hitWidth / 2,
+        y: top,
+        width: hitWidth,
+        height: bottom - top + 16,
+        class: "evo-hit",
+      }),
+      svg("circle", { cx, cy: y(values[i]), r: 6, class: "evo-focus" }),
     );
     target.addEventListener("click", () => onSelect(i));
     target.addEventListener("keydown", (event) => {
@@ -427,6 +496,28 @@ function lineChart(rows, key, onSelect) {
     });
     chart.append(target);
   });
+  if (isScore) {
+    const legend = svg("g", { class: "evo-legend" });
+    const names = [
+      t("Previous stage", "上一阶段"),
+      t("Current stage", "本阶段"),
+    ];
+    ["previous", "current"].forEach((series, i) => {
+      const cy = 34.1 + 15 * i;
+      legend.append(
+        svg("line", {
+          x1: right - 107,
+          x2: right - 87,
+          y1: cy,
+          y2: cy,
+          class: "evo-series " + series,
+        }),
+        marker(right - 97, cy, series),
+        svg("text", { x: right - 79, y: cy + 3.5 }, names[i]),
+      );
+    });
+    chart.append(legend);
+  }
   return chart;
 }
 
@@ -500,72 +591,83 @@ function charts(report) {
       node("option", { value: key }, label),
     ),
   );
-  const scoreDelta = node("span");
-  const scoreValue = node("strong"),
-    metricValue = node("strong");
+  selector.value = "rotation_deg";
+  const title = t(
+    "Camera tracking on four fixed clips",
+    "相机轨迹反求在四段固定测试片上的表现",
+  );
+  const figure = svg("svg", {
+    viewBox: "0 15 648 233.4",
+    class: "evo-figure",
+    role: "group",
+    "aria-label": title,
+  });
+  const right = svg("g", {});
+  figure.append(lineChart(rows, "score", selectStage), right);
+  const paper = node(
+    "figure",
+    { className: "evo-paper" },
+    node("figcaption", {}, title),
+    node("div", { className: "evo-figure-scroll" }, figure),
+    node(
+      "small",
+      { className: "evo-swipe" },
+      t("Scroll sideways to see both plots", "左右滑动查看两幅图"),
+    ),
+  );
+  const stageLabel = node("span"),
+    scoreValue = node("strong"),
+    metricValue = node("strong"),
+    delta = node("span");
+  const metricLabel = node("span");
   const reference = node(
     "span",
-    { className: "evo-reference" },
-    t("20 ms limit", "20 ms 耗时上限"),
+    {},
+    t("Target < 20 ms/frame", "目标 < 20 ms/帧"),
+  );
+  const controls = node(
+    "div",
+    { className: "evo-controls" },
+    node("label", {}, t("Right plot", "右图指标"), selector),
+    reference,
   );
   const detail = node("div", { ariaLive: "polite" });
-  const scores = lineChart(rows, "score", selectStage);
-  const comparison = node("div", { className: "evo-plot" });
-  const card = (header, value, caption, plot) =>
-    node(
-      "div",
-      { className: "evo-card" },
-      node("div", { className: "evo-heading" }, header, value),
-      node("div", { className: "evo-caption" }, caption),
-      plot,
-    );
-  const grid = node(
+  const readout = node(
     "div",
-    { className: "evo-charts" },
-    card(
-      node("h4", {}, scoreTitle),
-      scoreValue,
-      [node("span", {}, t("Higher is better", "得分越高越好")), scoreDelta],
-      scores,
-    ),
-    card(
-      selector,
-      metricValue,
-      [node("span", {}, t("Lower is better", "数值越低越好")), reference],
-      comparison,
-    ),
+    { className: "evo-readout" },
+    stageLabel,
+    node("span", {}, scoreTitle + " ", scoreValue, delta),
+    node("span", {}, metricLabel, metricValue),
   );
-
   function selectStage(index) {
     current = index;
     const stage = stages[index],
       values = rows[index];
-    for (const point of grid.querySelectorAll(".evo-point"))
+    for (const point of figure.querySelectorAll(".evo-point"))
       point.setAttribute(
         "aria-pressed",
         String(point.dataset.stage === stage.id),
       );
+    stageLabel.textContent = index + " · " + stage.short;
     scoreValue.textContent = values.score.toFixed(2);
-    const delta = index ? values.score - rows[index - 1].score : 0;
-    scoreDelta.textContent = index
-      ? stage.short +
-        " · " +
-        t("vs previous ", "较上一阶段 ") +
-        (delta > 0 ? "+" : "") +
-        delta.toFixed(2)
-      : stage.short;
+    const change = index ? values.score - rows[index - 1].score : 0;
+    delta.textContent = index
+      ? " (" + (change > 0 ? "+" : "") + change.toFixed(2) + ")"
+      : "";
     metricValue.textContent =
       values[selector.value].toFixed(2) + metrics[selector.value][1];
+    metricLabel.textContent = metrics[selector.value][0] + " ";
     detail.replaceChildren(evidence(stage, rows, index));
   }
   function setMetric() {
-    comparison.replaceChildren(lineChart(rows, selector.value, selectStage));
+    right.replaceChildren(lineChart(rows, selector.value, selectStage));
     reference.hidden = selector.value !== "latency";
     selectStage(current);
   }
   selector.onchange = setMetric;
   setMetric();
-  return [grid, detail];
+  controls.append(readout);
+  return [paper, controls, detail];
 }
 
 export function evolutionPanel() {
@@ -637,8 +739,8 @@ export function evolutionPanel() {
       "p",
       { className: "evolution-intro" },
       t(
-        "Four fixed Blender clips across nine optimization stages. Select a point to inspect the change and the footage that prompted it.",
-        "用同一组 Blender 真值片回测基线和九个优化阶段。点选折线上的节点，可查看当时发现的问题、改法和专项验证结果。",
+        "Stage 0 is the baseline. Select a point in stages 1–9 to inspect the change and its clip review.",
+        "第 0 阶段是基线。点选第 1–9 阶段的节点，可查看当时发现的问题、改法和专项验证结果。",
       ),
     ),
     content,

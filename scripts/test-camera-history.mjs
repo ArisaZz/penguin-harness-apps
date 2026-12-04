@@ -223,15 +223,44 @@ try {
   await experiments.getByRole("button", { name: "重试" }).click();
   const scoreChart = experiments.getByRole("group", { name: "综合得分" });
   await scoreChart.waitFor();
-  const plots = experiments.locator(".evo-card svg");
+  assert.equal(await experiments.locator("svg.evo-figure").count(), 1);
+  const plots = experiments.locator(".evo-axes");
+  const metric = experiments.getByRole("combobox", { name: "对照指标" });
+  assert.equal(await metric.inputValue(), "rotation_deg");
   assert.equal(await plots.count(), 2);
   for (const plot of await plots.all()) {
     assert.equal(await plot.getByRole("button").count(), 10);
+    const curves = await plot.locator("polyline").evaluateAll((lines) =>
+      lines.map((line) => ({
+        color: getComputedStyle(line).stroke,
+        dash: getComputedStyle(line).strokeDasharray,
+        xy: [...line.points].map(({ x, y }) => [x, y]),
+      })),
+    );
+    const [previous, current] = curves;
+    assert.equal(curves.length, 2);
+    assert.equal(previous.color, "rgb(160, 78, 51)");
+    assert.notEqual(previous.dash, "none");
+    assert.equal(current.color, "rgb(20, 107, 114)");
+    assert.equal(current.dash, "none");
+    assert.deepEqual(
+      previous.xy.map((point) => point[0]),
+      current.xy.slice(1).map((point) => point[0]),
+    );
+    assert.deepEqual(
+      previous.xy.map((point) => point[1]),
+      current.xy.slice(0, -1).map((point) => point[1]),
+    );
     assert.equal(
-      (await plot.locator("polyline").getAttribute("points")).split(" ").length,
+      await plot.locator(":scope > circle.evo-marker.previous").count(),
+      9,
+    );
+    assert.equal(
+      await plot.locator(":scope > rect.evo-marker.current").count(),
       10,
     );
   }
+  await metric.selectOption("latency");
   const result = await context.request.get(
     origin + "/ui/evolution-replay.json",
   );
@@ -255,7 +284,7 @@ try {
       Math.log(ms);
     await scoreChart.locator('[data-stage="' + id + '"]').click();
     assert.deepEqual(
-      await experiments.locator(".evo-heading strong").allTextContents(),
+      await experiments.locator(".evo-readout strong").allTextContents(),
       [expected.toFixed(2), ms.toFixed(2) + " ms"],
     );
   }
@@ -273,7 +302,6 @@ try {
     2,
   );
   assert.equal(await experiments.locator(".evo-limit").count(), 1);
-  const metric = experiments.getByRole("combobox", { name: "对照指标" });
   await metric.selectOption("rotation_deg");
   const rotations = experiments.getByRole("group", { name: "旋转误差" });
   await rotations.waitFor();
