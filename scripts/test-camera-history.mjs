@@ -213,38 +213,55 @@ try {
   await page.keyboard.press("Escape");
   await page.getByText("实验记录", { exact: true }).click();
   const experiments = page.locator(".camera-evolution");
-  await experiments.getByRole("heading", { name: "五轮 CPU 实验" }).waitFor();
-  const figure = experiments.getByRole("img", { name: /五轮 CPU 实验原图/ });
-  await figure.evaluate((img) => img.decode());
-  const imageURL = await figure.evaluate((img) => img.currentSrc);
-  const response = await context.request.get(imageURL);
-  assert.ok(response.ok());
+  const chart = experiments.getByRole("group", { name: "各轮综合能力分" });
+  await chart.waitFor();
+  const history = JSON.parse(
+    await readFile(join(source, "../../docs/evolution.json"), "utf8"),
+  );
+  const points = history.timeline.filter((row) => row.kind !== "product");
+  const line = chart.locator("polyline");
+  assert.equal(await line.count(), 1);
+  assert.equal(
+    await line.evaluate((el) => getComputedStyle(el).stroke),
+    "rgb(17, 24, 39)",
+  );
   assert.deepEqual(
-    await response.body(),
-    await readFile(join(source, "../../docs/pelvis-convergence.svg")),
+    await chart
+      .locator("[data-score]")
+      .evaluateAll((els) => els.map((el) => Number(el.dataset.score))),
+    points.map((row) => row.total),
   );
   assert.equal(
-    await experiments.getByRole("link").getAttribute("href"),
-    imageURL,
+    await chart.locator(".evolution-milestone").count(),
+    history.timeline.length - points.length,
   );
-  await page.setViewportSize({ width: 375, height: 850 });
+  await chart.locator("[data-score]").last().focus();
   assert.ok(
-    await figure.evaluate(
-      (img) =>
-        img.naturalWidth > 0 && img.getBoundingClientRect().right <= innerWidth,
+    (await experiments.getByRole("status").innerText()).includes(
+      "综合能力分 " + points.at(-1).total.toFixed(2),
     ),
   );
-  assert.equal(await experiments.getByRole("img").count(), 1);
-  assert.equal(await experiments.locator("details, svg, select").count(), 0);
+  await page.setViewportSize({ width: 375, height: 850 });
+  const scroll = experiments.locator(".evolution-scroll");
+  assert.ok(
+    await scroll.evaluate(
+      (el) =>
+        el.scrollWidth > el.clientWidth &&
+        document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  assert.equal(await experiments.locator("img, select, details").count(), 0);
   assert.doesNotMatch(
     await experiments.textContent(),
-    /九阶段|优化阶段|回测与评分口径/,
+    /九阶段优化记录|五轮 CPU 实验/,
   );
   assert.ok(
     await page.evaluate(() =>
       performance
         .getEntriesByType("resource")
-        .every((r) => !r.name.includes("evolution-replay.json")),
+        .every(
+          (r) => !/evolution-replay\.json|pelvis-convergence\.svg/.test(r.name),
+        ),
     ),
   );
   await page.setViewportSize({ width: 1180, height: 850 });

@@ -652,17 +652,105 @@
   margin: 0;
   padding: 0.45rem 0 0.65rem;
 }
-.camera-evolution h3 {
-  margin: 0;
-  font-size: 1.05rem;
+.evolution-scroll {
+  /* The original plot uses a black trace on white in both host themes. */
+  --wb-accent: #111827;
+  --wb-fg: #111827;
+  --wb-canvas: #fff;
+  --wb-border: #e0e4eb;
+  --wb-muted: #667085;
+  --wb-tone-info-fg: #0670a8;
+  overflow-x: auto;
+  border: 1px solid var(--wb-border);
+  border-radius: var(--wb-radius);
+  background: var(--wb-canvas);
 }
-.evo-original,
-.evo-original img {
+.evolution-chart {
   display: block;
-  width: 100%;
+  min-width: 100%;
+  max-width: none;
+  height: auto;
+  color: var(--wb-muted);
+  font: 12px var(--wb-font, system-ui, sans-serif);
 }
-.evo-original {
-  margin-block: 0.45rem 0.8rem;
+.evolution-chart text {
+  fill: currentColor;
+}
+.evolution-chart-title {
+  font-weight: 650;
+}
+.evolution-grid,
+.evolution-divider {
+  stroke: var(--wb-border);
+}
+.evolution-divider {
+  stroke-dasharray: 3 4;
+}
+.evolution-curve {
+  fill: none;
+  stroke: var(--wb-accent);
+  stroke-width: 2;
+}
+.evolution-marker {
+  fill: var(--wb-accent);
+  stroke: var(--wb-canvas);
+  stroke-width: 2;
+}
+.evolution-point {
+  cursor: pointer;
+}
+.evolution-point:focus {
+  outline: none;
+}
+.evolution-point:focus .evolution-marker,
+.evolution-point:hover .evolution-marker {
+  stroke: var(--wb-fg);
+}
+.evolution-point.rejected .evolution-marker {
+  fill: var(--wb-canvas);
+  stroke: var(--wb-muted);
+}
+.evolution-point.holdout .evolution-marker {
+  fill: var(--wb-tone-info-fg);
+}
+.evolution-hit {
+  fill: transparent;
+}
+.evolution-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.9rem;
+  font-size: 0.82rem;
+  color: var(--wb-muted);
+}
+.evolution-detail {
+  min-height: 3.5rem;
+  white-space: pre-line;
+  color: var(--wb-fg);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  padding: 0.6rem 0.8rem;
+  background: var(--wb-canvas);
+  border-radius: var(--wb-radius);
+}
+
+.evolution-milestone {
+  color: var(--wb-muted);
+}
+.evolution-milestone line {
+  stroke: currentColor;
+  stroke-dasharray: 5 4;
+}
+.evolution-gain {
+  font-weight: 650;
+  color: var(--wb-fg);
+}
+.evolution-retreat {
+  color: var(--wb-muted);
+  font-size: 9px;
+}
+.evolution-split {
+  font-size: 10px;
 }
 .camera-coordinate-help {
   margin-block: 0.35rem 0.7rem;
